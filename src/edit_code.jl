@@ -61,9 +61,17 @@ _edit_sub(replacement::AbstractString, fixed::Bool) =
 # Returns `(new_content, nmatches)`. The count is taken where the substitution actually
 # happens — counting over the whole content instead would disagree with the line-wise
 # result for exactly those anchored patterns.
+#
+# Lines may end in CRLF. Line-wise, a line is matched without its `\r`, so `$` anchors at the
+# end of its text and `.*` cannot take the `\r`; the `\r` is put back, and a newline the
+# replacement adds is written as CRLF on that line. Under `multiline`, a file whose newlines are
+# all CRLF is matched as LF text and written back as CRLF, so `\n` in a pattern matches there.
 function _edit_apply(content::AbstractString, rx::Regex, sub, multiline::Bool)
     if multiline
-        return (replace(content, rx => sub), count(_ -> true, eachmatch(rx, content)))
+        crlf = _edit_all_crlf(content)
+        text = crlf ? replace(content, "\r\n" => "\n") : content
+        new = replace(text, rx => sub)
+        return (crlf ? _edit_to_crlf(new) : new, count(_ -> true, eachmatch(rx, text)))
     end
     ends_nl = endswith(content, '\n')
     lines = split(content, '\n')
@@ -73,11 +81,20 @@ function _edit_apply(content::AbstractString, rx::Regex, sub, multiline::Bool)
     copyto!(out, lines)
     total = 0
     @inbounds for i in 1:n
-        total += count(_ -> true, eachmatch(rx, lines[i]))
-        out[i] = replace(lines[i], rx => sub)
+        cr = endswith(lines[i], '\r')
+        text = cr ? chop(lines[i]) : lines[i]
+        total += count(_ -> true, eachmatch(rx, text))
+        new = replace(text, rx => sub)
+        out[i] = cr ? _edit_to_crlf(new) * "\r" : new
     end
     return (join(out, '\n'), total)
 end
+
+"Whether `s` has newlines and every one of them ends a CRLF."
+_edit_all_crlf(s::AbstractString) = (n = count(==('\n'), s); n > 0 && n == count("\r\n", s))
+
+"`s` with each of its newlines, LF or CRLF, written as CRLF."
+_edit_to_crlf(s::AbstractString) = replace(replace(s, "\r\n" => "\n"), "\n" => "\r\n")
 
 # ── validation ────────────────────────────────────────────────────────────────
 
@@ -213,8 +230,9 @@ end
 
 function _edit_diff(rel::AbstractString, before::AbstractString, after::AbstractString,
                     multiline::Bool; ctx::Int = 3)
-    old = split(before, '\n')
-    new = split(after, '\n')
+    # A CRLF line is shown without its `\r`; the endings themselves are kept (see `_edit_apply`).
+    old = [chopsuffix(l, "\r") for l in split(before, '\n')]
+    new = [chopsuffix(l, "\r") for l in split(after, '\n')]
     body = (!multiline && length(old) == length(new)) ?
         _edit_diff_aligned(old, new, ctx) : _edit_diff_block(old, new, ctx)
     isempty(body) && return ""

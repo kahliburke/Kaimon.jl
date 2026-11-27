@@ -43,6 +43,25 @@ using Kaimon
         @test Kaimon._edit_apply("foo\nbar\n", rx2, sub, true) == ("baz\n", 1)
     end
 
+    @testset "_edit_apply keeps CRLF line endings" begin
+        sub(s) = Kaimon._edit_sub(s, false)
+        # `$` anchors at the end of the line's text, not before its `\r`.
+        @test Kaimon._edit_apply("foo\r\nbar\r\n", r"foo$", sub("baz"), false) == ("baz\r\nbar\r\n", 1)
+        # `.*` cannot take the `\r`.
+        @test Kaimon._edit_apply("x = 1\r\ny = 2\r\n", r"x = .*", sub("x = 3"), false) == ("x = 3\r\ny = 2\r\n", 1)
+        # A newline the replacement adds is written as CRLF on a CRLF line.
+        @test Kaimon._edit_apply("a\r\nb\r\n", r"^a$", sub("a\nc"), false) == ("a\r\nc\r\nb\r\n", 1)
+        # Each line keeps its own ending in a mixed file.
+        @test Kaimon._edit_apply("foo\r\nfoo\nfoo", r"foo$", sub("baz"), false) == ("baz\r\nbaz\nbaz", 3)
+        # Multiline: `\n` in a pattern matches a CRLF file's newlines, written back as CRLF.
+        @test Kaimon._edit_apply("foo\r\nbar\r\nkeep\r\n", r"foo\nbar", sub("baz\nqux"), true) == ("baz\r\nqux\r\nkeep\r\n", 1)
+        # A mixed file is matched as it is under multiline.
+        @test Kaimon._edit_apply("foo\r\nbar\nfoo\nbar\n", r"foo\nbar", sub("baz"), true) == ("foo\r\nbar\nbaz\n", 1)
+        # The diff shows the lines without their `\r`.
+        d = Kaimon._edit_diff("f.jl", "foo\r\nkeep\r\n", "baz\r\nkeep\r\n", false)
+        @test occursin("-foo\n", d) && occursin("+baz\n", d) && !occursin('\r', d)
+    end
+
     @testset "counts follow the mode's anchoring, not whole-content matching" begin
         # `^` means line start line-wise, file start under multiline — the reported
         # count has to agree with whichever substitution actually ran.

@@ -410,7 +410,7 @@ _grep_is_code_file(file::AbstractString) = lowercase(splitext(file)[2]) in _GREP
 function _grep_file_ctx(file::AbstractString, cache::Dict)
     return get!(cache, file) do
         content = try; read(file, String); catch; return (String[], Tuple{Int,Int,String,String}[]); end
-        lines = collect(eachsplit(content, '\n'))
+        lines = [chopsuffix(l, "\r") for l in eachsplit(content, '\n')]   # context lines print without a CRLF's `\r`
         defs = Tuple{Int,Int,String,String}[]
         if _grep_is_code_file(file)
             try
@@ -669,7 +669,9 @@ function _grep_code(args)
 
     # Pattern flags (-i/-w/-F) vs traversal flags (glob + ignore/hidden). Kept apart so the
     # traversal set can be reused to COUNT files in scope on an empty result (below).
-    pat_flags = String[]
+    # --crlf: `$` also matches before a CRLF line ending and `.` does not match its `\r`, so a
+    # pattern reads the same on a CRLF file as on an LF one.
+    pat_flags = String["--crlf"]
     _grep_bool(args, "ignore_case") && push!(pat_flags, "-i")
     _grep_bool(args, "word") && push!(pat_flags, "-w")
     _grep_bool(args, "fixed") && push!(pat_flags, "-F")

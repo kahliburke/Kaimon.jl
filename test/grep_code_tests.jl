@@ -339,6 +339,20 @@ _grep_ts(ago::Period) = format(now() - ago, "yyyy-mm-dd\\THH:MM:SS")
         end
     end
 
+    @testset "_grep_code reads a CRLF file like an LF one" begin
+        if Kaimon._rg_argv() === nothing
+            @test_skip "ripgrep not available"
+        else
+            dir = mktempdir()
+            write(joinpath(dir, "w.jl"), "function windows_fn()\r\n    crlf_token = 1\r\nend\r\n")
+            out = Kaimon._grep_code(Dict("pattern" => "crlf_token = 1\$", "path" => dir))   # `$` before CRLF
+            @test occursin("crlf_token", out)
+            @test occursin("windows_fn", out)   # enclosing symbol found in a CRLF file
+            @test !occursin('\r', out)
+            rm(dir; recursive = true)
+        end
+    end
+
     @testset "enclosing-symbol column suppressed on the definition line" begin
         if Kaimon._rg_argv() === nothing
             @test_skip "ripgrep not available"
