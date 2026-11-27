@@ -68,20 +68,35 @@ function _grep_repo_root(p::AbstractString)
 end
 
 const _GREP_NO_PROJECT_MSG =
-    "Error: no project is bound to your MCP session, so grep_code has nothing to scope " *
-    "to. This usually means the session hasn't reassociated with its project after a " *
-    "Kaimon server restart. Reconnect the session and try again. (Refusing to default " *
-    "to the server's own working directory, which would search the wrong repo.)"
+    "Error: grep_code has no directory to search: no project is bound to your MCP session " *
+    "and your client declared no workspace root. Pass `path` as an absolute directory, e.g. " *
+    "grep_code(pattern=\"…\", path=\"/abs/path/to/repo\"), or bind a project by passing " *
+    "ses=<key> to a session tool (`ping` lists the sessions)."
 
-# The project root to search: the caller's bound session project (per-agent binding,
-# same source `search_code` defaults to). Returns "" for an AGENT caller with no bound
-# project — the caller then errors rather than silently scoping to the server's cwd
-# (the wrong-repo bug). Caller-less (REPL/self) calls still fall back to cwd as before.
+"The workspace root `caller`'s client declared (its open directory), or \"\"."
+function _grep_workspace_root(caller::AbstractString)
+    isempty(caller) && return ""
+    wr = try
+        lock(_SESSION_WORKSPACE_ROOT_LOCK) do
+            get(_SESSION_WORKSPACE_ROOT, caller, "")
+        end
+    catch
+        ""
+    end
+    isempty(wr) && (wr = something(try; _persisted_workspace_root(caller); catch; nothing; end, ""))
+    return (!isempty(wr) && isdir(wr)) ? _grep_canon(wr) : ""
+end
+
+# The root to search: the caller's bound session project (per-agent binding, same source
+# `search_code` defaults to), else the workspace root its client declared, which is already
+# within its allowed scope. "" for an agent with neither: the caller then errors rather than
+# scoping to the server's cwd, which is another repo. Caller-less (REPL/self) calls use cwd.
 function _grep_base_root()
     p = try; _last_session_project_path(); catch; ""; end
     (!isempty(p) && isdir(p)) && return _grep_canon(p)
-    isempty(_current_mcp_caller()) || return ""   # agent with no project → signal error
-    return _grep_canon(pwd())
+    caller = _current_mcp_caller()
+    isempty(caller) && return _grep_canon(pwd())
+    return _grep_workspace_root(caller)
 end
 
 # ── Path confinement ─────────────────────────────────────────────────────────
@@ -105,13 +120,7 @@ function _grep_allowed_roots()
     isempty(p) || push!(raw, p)
     caller = try; _current_mcp_caller(); catch; ""; end
     if !isempty(caller)
-        wr = try
-            lock(_SESSION_WORKSPACE_ROOT_LOCK) do
-                get(_SESSION_WORKSPACE_ROOT, caller, "")
-            end
-        catch
-            ""
-        end
+        wr = _grep_workspace_root(caller)
         isempty(wr) || push!(raw, wr)
         for f in (_persisted_workspace_root, _persisted_session_project)
             v = try; f(caller); catch; nothing; end
@@ -279,6 +288,49 @@ function _grep_enforce_scope(root::AbstractString; consent = _elicit_grep_path_c
     end
 end
 
+"""
+ripgrep's error, with its advice rewritten for grep_code: rg suggests command-line flags
+(`--pcre2`, `--multiline`) that this tool does not take, and a parse error says nothing about
+the usual cause, text meant literally.
+"""
+function _grep_rg_error(errtxt::AbstractString)
+    # rg's own suggestions name flags grep_code does not expose.
+    body = strip(replace(errtxt, r"\n*Consider enabling[\s\S]*$" => ""))
+    body = first(body, 300)
+    hint = if occursin("look-around", errtxt) || occursin("backreference", errtxt)
+        "grep_code's regex has no look-around or backreferences. Match the text without them, " *
+        "or search for a simpler pattern and narrow with path=/glob=."
+    elseif occursin("not allowed in a regex", errtxt) && occursin("\\n", errtxt)
+        "A pattern matches one line at a time. Pass multiline=true to match across lines, or " *
+        "search for one line and add context=N to see the lines around it."
+    elseif occursin("regex parse error", errtxt)
+        "If you meant this text literally, e.g. a call like `foo(` or `a[1]`, pass fixed=true, " *
+        "or escape the character: `foo\\(`."
+    else
+        ""
+    end
+    return "Error: ripgrep — $body" * (isempty(hint) ? "" : "\n↳ $hint")
+end
+
+"""
+The error for a `path`/`file` that does not exist. A glob gets pointed at `glob=`; otherwise
+the entries of its directory that start with its name are offered, so `src/edit_code` finds
+`src/edit_code.jl`.
+"""
+function _grep_path_not_found(target::AbstractString, abs::AbstractString)
+    if occursin(r"[*?\[{]", target)
+        return "Error: path/file takes one path, not a glob: `$target`. To search the files a " *
+               "glob matches, pass glob=[\"$target\"] instead."
+    end
+    msg = "Error: path not found: $target (resolved to $abs)"
+    parent, name = dirname(abs), lowercase(basename(abs))
+    isdir(parent) || return msg
+    near = filter(e -> startswith(lowercase(e), name), try; readdir(parent); catch; String[]; end)
+    isempty(near) && return msg
+    shown = [joinpath(dirname(target), e) for e in first(sort(near), 5)]
+    return msg * ". Did you mean " * join(("`$s`" for s in shown), ", ") * "?"
+end
+
 # Resolve the search root + base (for relative display). `file`/`path` narrow the scan;
 # both resolve relative to the bound project (or absolute). Returns (root, base, err).
 # Both are canonical so rg's slash-globs anchor correctly (see `_grep_canon`). Path
@@ -294,7 +346,7 @@ function _grep_resolve_root(args)
     # A relative path needs a project to anchor to; without one we can't resolve it.
     (!isabspath(target) && isempty(base)) && return (nothing, "", _GREP_NO_PROJECT_MSG)
     abs = _grep_canon(isabspath(target) ? target : abspath(joinpath(base, target)))
-    ispath(abs) || return (nothing, base, "Error: path not found: $(target) (resolved to $abs)")
+    ispath(abs) || return (nothing, base, _grep_path_not_found(target, abs))
     return (abs, base, nothing)
 end
 
@@ -651,6 +703,17 @@ hit enriched with its enclosing definition. With an NL `query`, files are ranked
 semantic relevance and overlapping hits get a little surrounding context.
 """
 function _grep_code(args)
+    out = _grep_run(args)
+    # An option grep_code does not take is named, not silently dropped: a caller that passed
+    # rg's `type` or `include` would otherwise believe its results were filtered.
+    known = keys(_GREP_CODE_PARAMS["properties"])
+    unknown = sort!([String(k) for k in keys(args) if !(String(k) in known) && !startswith(String(k), "_")])
+    isempty(unknown) && return out
+    return "Ignored unknown option$(length(unknown) == 1 ? "" : "s"): " * join(unknown, ", ") *
+           ". To choose files, use glob=, e.g. glob=[\"*.jl\"] or glob=[\"src/**\"].\n" * out
+end
+
+function _grep_run(args)
     pattern = String(get(args, "pattern", ""))
     isempty(pattern) && return "Error: pattern is required"
 
@@ -675,6 +738,7 @@ function _grep_code(args)
     _grep_bool(args, "ignore_case") && push!(pat_flags, "-i")
     _grep_bool(args, "word") && push!(pat_flags, "-w")
     _grep_bool(args, "fixed") && push!(pat_flags, "-F")
+    _grep_bool(args, "multiline") && push!(pat_flags, "-U")
     scan_flags = String[]
     # no_ignore: also search .gitignored + hidden files (logs, build/ output, generated,
     # dotfiles) — makes grep_code the one pattern-search tool instead of falling back to
@@ -699,6 +763,7 @@ function _grep_code(args)
     _grep_bool(args, "word") && push!(echo, "word")
     _grep_bool(args, "fixed") && push!(echo, "fixed")
     _grep_bool(args, "no_ignore") && push!(echo, "no_ignore")
+    _grep_bool(args, "multiline") && push!(echo, "multiline")
     header_extra = isempty(echo) ? "" : " · " * join(echo, " ")
 
     # `--stats` makes rg emit a `summary` (total matches) and per-file `end` counts, which
@@ -734,7 +799,7 @@ function _grep_code(args)
     scope_label = root == base ? basename(rstrip(base, '/')) : _grep_relfile(root, base)
     if total == 0 || isempty(files_parsed)
         errtxt = strip(String(take!(errbuf)))
-        isempty(errtxt) || return "Error: ripgrep — $(first(errtxt, 300))"
+        isempty(errtxt) || return _grep_rg_error(errtxt)
         # Self-evidencing empty: report how many files were in scope, so a true negative
         # (searched N files, found nothing) is distinguishable from a scoping mistake
         # (path=/glob= matched no files → nothing was searched).

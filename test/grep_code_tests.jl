@@ -339,6 +339,62 @@ _grep_ts(ago::Period) = format(now() - ago, "yyyy-mm-dd\\THH:MM:SS")
         end
     end
 
+    @testset "ripgrep errors come back with grep_code's own fix" begin
+        paren = "regex parse error:\n    foo(\n       ^\nerror: unclosed group"
+        @test occursin("fixed=true", Kaimon._grep_rg_error(paren))
+        look = "regex parse error:\n    (?=x)\nerror: look-around, including look-ahead and look-behind, is not supported\n\nConsider enabling PCRE2 with the --pcre2 flag, which can handle backreferences\nand look-around."
+        e = Kaimon._grep_rg_error(look)
+        @test occursin("no look-around", e) && !occursin("--pcre2", e)
+        nl = "the literal '\"\\n\"' is not allowed in a regex\n\nConsider enabling multiline mode with the --multiline flag (or -U for short)."
+        e = Kaimon._grep_rg_error(nl)
+        @test occursin("multiline=true", e) && !occursin("--multiline", e)
+    end
+
+    @testset "a path that is a glob, or not found, says what to pass instead" begin
+        dir = mktempdir()
+        write(joinpath(dir, "edit_code.jl"), "x = 1\n")
+        e = Kaimon._grep_path_not_found("src/*.jl", joinpath(dir, "src/*.jl"))
+        @test occursin("glob=[\"src/*.jl\"]", e)
+        e = Kaimon._grep_path_not_found("edit_code", joinpath(dir, "edit_code"))
+        @test occursin("Did you mean `edit_code.jl`", e)
+        @test !occursin("Did you mean", Kaimon._grep_path_not_found("zzz", joinpath(dir, "zzz")))
+        rm(dir; recursive = true)
+    end
+
+    @testset "with no project bound, an agent searches its client's workspace root" begin
+        dir = Kaimon._grep_canon(mktempdir())
+        caller = "grep-ws-test-$(rand(UInt32))"
+        lock(Kaimon._SESSION_WORKSPACE_ROOT_LOCK) do; Kaimon._SESSION_WORKSPACE_ROOT[caller] = dir; end
+        try
+            task_local_storage(:mcp_caller, caller) do
+                @test Kaimon._grep_base_root() == dir
+            end
+            task_local_storage(:mcp_caller, "grep-ws-none-$(rand(UInt32))") do
+                @test Kaimon._grep_base_root() == ""   # neither: the caller gets the actionable error
+                @test occursin("absolute directory", Kaimon._grep_code(Dict("pattern" => "x")))
+            end
+        finally
+            lock(Kaimon._SESSION_WORKSPACE_ROOT_LOCK) do; delete!(Kaimon._SESSION_WORKSPACE_ROOT, caller); end
+            rm(dir; recursive = true)
+        end
+    end
+
+    @testset "unknown options are named, and multiline matches across lines" begin
+        if Kaimon._rg_argv() === nothing
+            @test_skip "ripgrep not available"
+        else
+            dir = mktempdir()
+            write(joinpath(dir, "m.jl"), "first_part()\nsecond_part()\n")
+            out = Kaimon._grep_code(Dict("pattern" => "first_part", "path" => dir, "type" => "jl"))
+            @test startswith(out, "Ignored unknown option: type")
+            @test occursin("first_part", out)
+            @test !startswith(Kaimon._grep_code(Dict("pattern" => "first_part", "path" => dir)), "Ignored")
+            out = Kaimon._grep_code(Dict("pattern" => "first_part\\(\\)\\nsecond", "path" => dir, "multiline" => true))
+            @test occursin("first_part", out) && !startswith(out, "Error")
+            rm(dir; recursive = true)
+        end
+    end
+
     @testset "_grep_code reads a CRLF file like an LF one" begin
         if Kaimon._rg_argv() === nothing
             @test_skip "ripgrep not available"

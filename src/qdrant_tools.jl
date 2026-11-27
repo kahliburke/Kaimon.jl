@@ -467,7 +467,11 @@ const _GREP_CODE_PARAMS = Dict(
     "properties" => Dict(
         "pattern" => Dict(
             "type" => "string",
-            "description" => "The regex to search for (or a literal string with fixed=true). Standard regex syntax — e.g. `_eval_with_capture\\b`, `function\\s+set_\\w+`, `TODO|FIXME`. Matched literally over the working tree, so this finds EXACTLY what you type (use search_code instead when you want matches by meaning).",
+            "description" => "A ripgrep regex, or literal text with fixed=true. E.g. `_eval_with_capture\\b`, `function\\s+set_\\w+`, `TODO|FIXME`, `foo\\(` (an escaped paren). Escape ( ) [ ] . * + ? | to match them literally.",
+        ),
+        "multiline" => Dict(
+            "type" => "boolean",
+            "description" => "Let the pattern match across lines, writing a line break as `\\n` (default: false, one line at a time).",
         ),
         "path" => Dict(
             "type" => "string",
@@ -475,7 +479,7 @@ const _GREP_CODE_PARAMS = Dict(
         ),
         "file" => Dict(
             "type" => "string",
-            "description" => "Search a single file (relative to the bound project or absolute) — the common 'grep one file to locate a function' case.",
+            "description" => "Search a single file (relative to the bound project or absolute) — the common 'grep one file to locate a function' case. For a set of files use glob=.",
         ),
         "glob" => Dict(
             "type" => "array",
@@ -505,7 +509,7 @@ const _GREP_CODE_PARAMS = Dict(
 
 grep_code_tool = @mcp_tool(
     :grep_code,
-    "Find an EXACT PATTERN over files when you ALREADY HAVE the token — a symbol name, a call site, a string, a TODO, or a regex. (Just EXPLORING, or can only DESCRIBE what the code does? Use search_code instead — grep only finds the literal text you type, so guessing a symbol name and grepping it is the classic miss; it's blind to synonyms, indirection, and the code you didn't know to name.) Runs a real regex over the live working tree (no stale index), scoped to the bound project by default (narrow with path=/file=/glob=, all resolved relative to the PROJECT ROOT — a glob is anchored to the repo root like `cd repo && rg -g`, not to path=, so don't repeat a path= prefix inside a glob; a bare basename glob matches at any depth), and returns file:line WITH the enclosing function/struct for each code hit — `grep_code(pattern=\"_eval_with_capture\")` is the right move over shell grep/rg/find, which miss the enclosing symbol and aren't repo-scoped. By default it respects .gitignore (clean code search); pass no_ignore=true to also search logs and generated/gitignored/hidden files, so it covers the same ground as shell grep. Add an optional natural-language `query` to RANK the matching files by relevance and auto-expand context around relevant hits. Reads are confined to the bound project and your declared workspace roots; a path/file outside that scope prompts the user to approve it (once, or \"always\" to remember it), so don't assume out-of-project reads will just work. Flags: ignore_case, word (whole-word), fixed (literal, not regex), no_ignore (include ignored/hidden files).",
+    "Search files for an exact pattern and get file:line hits, each with the function or struct it is in. Use it instead of shell grep/rg when you know the text: a symbol, a call site, a string, a TODO. Searches the bound project, or your workspace root when no project is bound, skipping .gitignored files; narrow with path=, file= or glob=, all relative to the project root. Examples: grep_code(pattern=\"_eval_with_capture\"); grep_code(pattern=\"foo(\", fixed=true) for literal text; grep_code(pattern=\"TODO|FIXME\", glob=[\"src/**/*.jl\"]). The pattern is a ripgrep regex: escape ( [ . * + ? | to match them literally, or pass fixed=true; there is no look-around or backreference. It matches one line at a time unless multiline=true. no_ignore=true also searches logs and gitignored files. query=\"…\" ranks the matching files by relevance. To find code you can only describe, use search_code. A path outside the project and your workspace needs the user's approval.",
     _GREP_CODE_PARAMS,
     args -> _grep_code(args),
 )
