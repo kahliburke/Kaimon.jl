@@ -179,6 +179,9 @@ Configuration priority: env vars > kaimon.toml > defaults.
 """
 function _auto_serve!()
     _running() && return  # already running
+    # A package precompiling with this loaded (another package's extension, say) must not serve: a
+    # gate left running holds the precompile process open.
+    ccall(:jl_generating_output, Cint, ()) == 1 && return
 
     # Merge kaimon.toml [gate] config with env var overrides
     toml = _load_gate_config()
