@@ -100,19 +100,28 @@ _needs_embedding(prepared::Vector{Tuple{Dict,String}}, have::AbstractDict, model
 
 """Embed a file's prepared chunks and upsert them to Qdrant under their shared deterministic IDs,
 skipping the ones already stored with this model, so an interrupted index resumes where it stopped.
-Returns the number of vectors written."""
+Returns `(written, pending)`: the vectors written and the chunks still lacking one. `pending > 0`
+means the file must be retried on the next sync, so callers must not mark it indexed."""
 function _embed_upsert!(
     file_path::String,
     collection::String,
     prepared::Vector{Tuple{Dict,String}};
     embedding_model::String,
     project_path::String,
+    embedder_up::Bool = ping_embedder(),
 )
-    isempty(prepared) && return 0
+    isempty(prepared) && return (written = 0, pending = 0)
+    if !embedder_up
+        # One check per file, not six doomed POSTs per chunk. Conservatively leave every
+        # chunk pending: some may already be embedded, but a recheck is cheap and safe.
+        with_index_logger(() -> @warn "Skipping embeddings; embedding backend unavailable" backend = embedding_backend())
+        return (written = 0, pending = length(prepared))
+    end
     max_length = get_embedding_config(embedding_model).context_chars
     have = QdrantClient.point_payload_field(collection, [pid for (_, pid) in prepared], "embedding_model")
     points = Dict[]
     n = 0
+    pending = 0
     for (chunk, point_id) in _needs_embedding(prepared, have, embedding_model)
         text = chunk["text"]
 
@@ -124,6 +133,7 @@ function _embed_upsert!(
             embedding = get_embedding(first(text, max_length); model=embedding_model)
             if isempty(embedding)
                 with_index_logger(() -> @warn "Failed to embed chunk; lexical-only" file = basename(file_path) start_line = chunk["start_line"])
+                pending += 1
                 continue
             end
         end
@@ -158,8 +168,11 @@ function _embed_upsert!(
     if !isempty(points)
         QdrantClient.upsert_points(collection, points)
     end
-    return n
+    return (written = n, pending = pending)
 end
+
+"A file is fully indexed only when no chunk is still waiting for a vector."
+_embeddings_complete(result) = result.pending == 0
 
 """
     _index_files_two_pass(files, collection; project_path, embedding_model, reindex=false, verbose=true, silent=false) -> Int
@@ -215,9 +228,15 @@ function _index_files_two_pass(
             prepared = _prepare_file_chunks(f, collection, max_length)
             if !isempty(prepared)
                 !silent && verbose && println("  📄 $(basename(f)): $(length(prepared)) chunks")
-                _embed_upsert!(f, collection, prepared; embedding_model=embedding_model, project_path=project_path)
-                record_indexed_file(project_path, f, mtime(f), length(prepared))
-                delete!(INDEX_FAILED_FILES[], f)
+                res = _embed_upsert!(f, collection, prepared; embedding_model=embedding_model, project_path=project_path)
+                if _embeddings_complete(res)
+                    record_indexed_file(project_path, f, mtime(f), length(prepared))
+                    delete!(INDEX_FAILED_FILES[], f)
+                else
+                    # Lexical rows exist, but some vectors don't. Leave the file stale so
+                    # a later sync retries it once the embedder is back.
+                    INDEX_FAILED_FILES[][f] = get(INDEX_FAILED_FILES[], f, 0) + 1
+                end
                 total += length(prepared)
             end
         catch e
@@ -253,11 +272,15 @@ function index_file(
         !silent && verbose && println("  📄 $(basename(file_path)): $(length(prepared)) chunks")
 
         _write_fts!(file_path, collection, prepared)
-        _embed_upsert!(file_path, collection, prepared; embedding_model=embedding_model, project_path=project_path)
+        res = _embed_upsert!(file_path, collection, prepared; embedding_model=embedding_model, project_path=project_path)
 
-        record_indexed_file(project_path, file_path, mtime(file_path), length(prepared))
-        delete!(INDEX_FAILED_FILES[], file_path)
-        with_index_logger(() -> @info "Successfully indexed file" file = basename(file_path) chunks = length(prepared))
+        if _embeddings_complete(res)
+            record_indexed_file(project_path, file_path, mtime(file_path), length(prepared))
+            delete!(INDEX_FAILED_FILES[], file_path)
+            with_index_logger(() -> @info "Successfully indexed file" file = basename(file_path) chunks = length(prepared))
+        else
+            INDEX_FAILED_FILES[][file_path] = get(INDEX_FAILED_FILES[], file_path, 0) + 1
+        end
         return length(prepared)
     catch e
         INDEX_FAILED_FILES[][file_path] = get(INDEX_FAILED_FILES[], file_path, 0) + 1

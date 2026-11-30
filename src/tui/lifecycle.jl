@@ -80,6 +80,12 @@ function _trigger_background_reindex(project_path::String, render_mode::Bool = f
     end
     @async Logging.with_logger(TUILogger()) do
         try
+            # Same readiness gate as startup auto-index. A save-triggered sync with the
+            # embedder down would delete every stale file's vectors in Pass 1, then
+            # retry each chunk six times in Pass 2 — without ever succeeding.
+            if !_indexing_services_ready(check_search_health())
+                return
+            end
             col_name = String(get_project_collection_name(project_path))
             if col_name == "default"
                 return
@@ -178,7 +184,7 @@ function _auto_index_project!(project_path::String)
         try
             # Check search services health
             health = check_search_health()
-            if !health.qdrant_up || !health.embedder_up || !health.model_available
+            if !_indexing_services_ready(health)
                 return
             end
 

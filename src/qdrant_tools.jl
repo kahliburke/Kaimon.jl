@@ -186,6 +186,9 @@ function check_search_health(; model::String = DEFAULT_EMBEDDING_MODEL)
     )
 end
 
+"Whether indexing can run now: Qdrant reachable, embedder up, and its model available."
+_indexing_services_ready(health) = health.qdrant_up && health.embedder_up && health.model_available
+
 """
     _require_services(; need_qdrant=true, need_embedder=false, model=DEFAULT_EMBEDDING_MODEL) -> Union{String,Nothing}
 
