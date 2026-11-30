@@ -101,7 +101,12 @@ _needs_embedding(prepared::Vector{Tuple{Dict,String}}, have::AbstractDict, model
 """Embed a file's prepared chunks and upsert them to Qdrant under their shared deterministic IDs,
 skipping the ones already stored with this model, so an interrupted index resumes where it stopped.
 Returns `(written, pending)`: the vectors written and the chunks still lacking one. `pending > 0`
-means the file must be retried on the next sync, so callers must not mark it indexed."""
+means the file must be retried on the next sync, so callers must not mark it indexed.
+
+A pre-flight health check is not a substitute for `pending`: Pass 1 deletes the old points
+before this runs, and the backend can die mid-sync (or one chunk can fail) after that
+deletion. `pending == 0` also covers the resume case where every chunk was already embedded,
+which a simple `written > 0` check would keep retrying forever."""
 function _embed_upsert!(
     file_path::String,
     collection::String,
