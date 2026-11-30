@@ -2,6 +2,31 @@
 
 Release notes for Kaimon and KaimonGate (`lib/KaimonGate`), newest first. Each entry is also published on the GitHub release for its tag.
 
+## Kaimon 2.16.0
+
+[Diff since v2.15.0](https://github.com/kahliburke/Kaimon.jl/compare/v2.15.0...v2.16.0)
+
+**New:**
+- An agent with no project bound searches the workspace root its client declared with `grep_code`, which is already within its scope.
+- `grep_code`'s errors say what to do next in its own terms: `fixed=true` or an escape for a pattern ripgrep cannot parse, `multiline=true` for a line break, no look-around, and `glob=` for a glob passed as `path` or `file`.
+- Requires KaimonGate 1.9.
+
+**Fixes:**
+- `edit_code` and `grep_code` match files with CRLF line endings as they match LF ones: `edit_code` matches a line without its `\r` and puts it back, and writes the lines a replacement adds with the file's endings.
+- The gate does not start by itself while a package is precompiling.
+- A point ingested without a file on disk, such as a package docstring, is no longer taken by the startup prune for a deleted file, which cleared the collection's lexical rows.
+
+## KaimonGate 1.9.0
+
+[Diff since KaimonGate-v1.8.0](https://github.com/kahliburke/Kaimon.jl/compare/KaimonGate-v1.8.0...KaimonGate-v1.9.0)
+
+**New:**
+- **Gate protocol v3, for other people's hubs.** With CURVE on, the gate knows who sent each message before it decodes it: the owner (an allow-listed key) or a peer, a key the host's `set_peer_keys!(f)` admits, asked again on every handshake so a revoked key is refused from its next connection. An owner's message is served as before. A peer's message is never deserialized: its text goes to the host's `set_peer_handler!(f)`, whose answer is the reply. Without `set_peer_keys!`, no peer is admitted.
+
+**Fixes:**
+- The gate's token is compared in constant time, and a token that is not a string is refused.
+- A request's frames are received into a `zmq_msg_t` that is closed at once. A `ZMQ.Message` was closed by its finalizer on whichever thread the GC ran it, which could crash a thread mid-computation.
+
 ## Kaimon 2.15.0 (2026-11-27)
 
 [Diff since v2.14.0](https://github.com/kahliburke/Kaimon.jl/compare/v2.14.0...v2.15.0)
