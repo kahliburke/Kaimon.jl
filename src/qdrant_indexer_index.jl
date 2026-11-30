@@ -345,7 +345,9 @@ function _orphan_files(collection::String; deep::Bool=false)
             with_index_logger(() -> @warn "Qdrant distinct-file scan failed during orphan scan" collection = collection exception = e)
         end
     end
-    return String[f for f in candidates if !isfile(f)]
+    # A point with no file (ingested through qdrant_upsert_points, e.g. package docstrings) is not
+    # backed by anything on disk, so it can never be an orphan.
+    return String[f for f in candidates if !isempty(f) && !isfile(f)]
 end
 
 """

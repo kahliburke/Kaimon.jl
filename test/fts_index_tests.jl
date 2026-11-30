@@ -115,6 +115,10 @@ end
             Dict("point_id" => "o1", "collection" => "other", "file" => gone,
                  "name" => "g", "type" => "function", "start_line" => 1, "end_line" => 1,
                  "text" => "g() = 2"),
+            # points ingested without a file (e.g. docstrings) are not file-backed
+            Dict("point_id" => "d1", "collection" => "ingested", "file" => "",
+                 "name" => "sort", "type" => "", "start_line" => 0, "end_line" => 0,
+                 "text" => "Base.sort\nSort a vector."),
         ]
         F.add_chunks!(rows)
 
@@ -131,6 +135,10 @@ end
             orphans = Kaimon._orphan_files("proj")
             @test orphans == [gone]          # gone is missing; keep is excluded
             @test keep ∉ orphans
+        end
+
+        @testset "_orphan_files skips points with no file" begin
+            @test isempty(Kaimon._orphan_files("ingested"))
         end
 
         @testset "distinct_files drops a file after delete_file!" begin
