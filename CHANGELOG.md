@@ -2,7 +2,7 @@
 
 Release notes for Kaimon and KaimonGate (`lib/KaimonGate`), newest first. Each entry is also published on the GitHub release for its tag.
 
-## Kaimon 2.16.0
+## Kaimon 2.16.0 (2026-11-30)
 
 [Diff since v2.15.0](https://github.com/kahliburke/Kaimon.jl/compare/v2.15.0...v2.16.0)
 
@@ -15,7 +15,7 @@ Release notes for Kaimon and KaimonGate (`lib/KaimonGate`), newest first. Each e
 - A point ingested without a file on disk, such as a package docstring, is no longer taken by the startup prune for a deleted file, which cleared the collection's lexical rows.
 - Saving a file while the embedding backend is down no longer floods the log and empties the file's vectors (#118). A save-triggered reindex waits for Qdrant, the embedder and its model, as the startup index does; a file is checked against the embedder once, not each chunk six times; and a file whose chunks did not all get a vector stays stale, so a later sync finishes it. Thanks to @abavoil.
 
-## KaimonGate 1.9.0
+## KaimonGate 1.9.0 (2026-11-30)
 
 [Diff since KaimonGate-v1.8.0](https://github.com/kahliburke/Kaimon.jl/compare/KaimonGate-v1.8.0...KaimonGate-v1.9.0)
 
