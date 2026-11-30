@@ -57,6 +57,22 @@ flowchart LR
    gate**. (ZAP only gates *new* handshakes — an already-connected client stays
    connected until it reconnects.)
 
+## Other people's hubs (protocol v3)
+
+A gate can also serve hubs other than its owner's, such as a colleague's hub running a cell the
+owner allowed. Such a client is a **peer**, and it never speaks the owner's protocol:
+
+- The ZAP handler marks each connection **owner** (a key on the allow-list) or **peer** (a key the
+  host's `set_peer_keys!(f)` admits: `f(key)` returns an id for the key, or `nothing` to refuse it).
+  It is asked on every handshake, so a key revoked there is refused from its next connection.
+- The gate reads that mark from each message before decoding anything. An owner's message is served
+  as before (protocol v2, Julia `Serialization`).
+- A peer's message is never deserialized: its bytes go, as UTF-8 text, to the host's
+  `set_peer_handler!(f)`, and `f(peer_id, request)` returns the reply text. The host parses the
+  request itself (JSON or TOML) and decides what the peer may do.
+- With no `set_peer_keys!`, no peer is admitted. Under `allow_any=true` no ZAP handler runs and no
+  one is told apart, so such a gate must never be exposed to peers.
+
 ## Keys live per user
 
 All CURVE material is stored under your cache directory, mode `0600`:
@@ -166,3 +182,5 @@ runs a raw TCP-reachability probe and labels *why* on the Sessions detail line:
 | `KaimonGate.revoke_client!(pubkey)` | remove a client from the allow-list (live) |
 | `KaimonGate.authorized_clients()` | list allow-listed client keys |
 | `KaimonGate.curve_keypair()` / `curve_public(secret)` | generate / derive Z85 keys |
+| `KaimonGate.set_peer_keys!(f)` | admit other people's hubs as peers: `f(key) -> id` or `nothing` |
+| `KaimonGate.set_peer_handler!(f)` | answer a peer's text message: `f(peer_id, request) -> reply` |
