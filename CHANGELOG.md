@@ -13,6 +13,7 @@ Release notes for Kaimon and KaimonGate (`lib/KaimonGate`), newest first. Each e
 **Fixes:**
 - `edit_code` and `grep_code` match files with CRLF line endings as they match LF ones: `edit_code` matches a line without its `\r` and puts it back, and writes the lines a replacement adds with the file's endings.
 - A point ingested without a file on disk, such as a package docstring, is no longer taken by the startup prune for a deleted file, which cleared the collection's lexical rows.
+- Saving a file while the embedding backend is down no longer floods the log and empties the file's vectors (#118). A save-triggered reindex waits for Qdrant, the embedder and its model, as the startup index does; a file is checked against the embedder once, not each chunk six times; and a file whose chunks did not all get a vector stays stale, so a later sync finishes it. Thanks to @abavoil.
 
 ## KaimonGate 1.9.0
 
