@@ -109,6 +109,18 @@ end
         end
     end
 
+    @testset "a failed embedding never becomes an empty vector in Qdrant" begin
+        @test KL._embedding_or_throw([0.1, 0.2], "m") == [0.1, 0.2]
+        @test_throws ErrorException KL._embedding_or_throw(Float64[], "m")
+
+        pts = [Dict("id" => 1, "vector" => [0.5], "payload" => Dict()),
+               Dict("id" => 2, "vector" => Float64[], "payload" => Dict()),
+               Dict("id" => 3, "payload" => Dict())]
+        ok, skipped = KL._points_with_vectors(pts)
+        @test [p["id"] for p in ok] == [1]
+        @test skipped == [2, 3]
+    end
+
     @testset "model names match by tag" begin
         @test KL._model_matches("qwen3-embedding:0.6b", "qwen3-embedding:0.6b")
         @test !KL._model_matches("qwen3-embedding:0.6b", "qwen3-embedding:8b")   # another model

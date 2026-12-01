@@ -919,10 +919,14 @@ qdrant_upsert_points_tool = @mcp_tool(
         points = get(args, "points", Dict[])
         isempty(points) && return "Error: points array is empty"
 
-        points_vec = Vector{Dict}(points)
+        points_vec, skipped = _points_with_vectors(points)
+        note = isempty(skipped) ? "" :
+            "; skipped $(length(skipped)) without a vector (ids: $(join(first(skipped, 10), ", "))" *
+            (length(skipped) > 10 ? ", …" : "") * ")"
+        isempty(points_vec) && return "Error: no point has a vector$note"
         ok = QdrantClient.upsert_points(collection, points_vec)
-        return ok ? "Upserted $(length(points_vec)) points into '$collection'" :
-               "Error: upsert failed for '$collection'"
+        return ok ? "Upserted $(length(points_vec)) points into '$collection'$note" :
+               "Error: upsert failed for '$collection'$note"
     end
 )
 
@@ -1063,9 +1067,37 @@ ollama_embed_tool = @mcp_tool(
         text = get(args, "text", "")
         isempty(text) && return "Error: text is required"
 
-        return get_embedding(text; model = model)
+        return _embedding_or_throw(get_embedding(text; model = model), model)
     end
 )
+
+"""
+An embedding as the embed tool returns it. `get_embedding` returns an empty vector when the
+backend fails; a caller that stored it would write a point Qdrant rejects, so this throws, which
+reaches an extension as an error from `KaimonGate.call_tool`.
+"""
+function _embedding_or_throw(v::AbstractVector, model::AbstractString)
+    isempty(v) && error("The embedding backend ($(embedding_backend())) returned no vector for model " *
+                        "'$model'; see Kaimon's server log for why.")
+    return v
+end
+
+"""
+Split upsert points into those with a vector and the ids of those without one, which Qdrant
+would reject (and log) one by one.
+"""
+function _points_with_vectors(points)
+    ok, skipped = Dict[], Any[]
+    for p in points
+        v = p isa AbstractDict ? get(p, "vector", nothing) : nothing
+        if v isa AbstractVector && !isempty(v)
+            push!(ok, p)
+        else
+            push!(skipped, p isa AbstractDict ? get(p, "id", nothing) : nothing)
+        end
+    end
+    return ok, skipped
+end
 
 
 # ============================================================================
