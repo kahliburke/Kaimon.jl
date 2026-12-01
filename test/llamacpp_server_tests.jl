@@ -88,6 +88,27 @@ end
         end
     end
 
+    @testset "a live server that is slow to answer is used, not replaced" begin
+        withenv("KAIMON_CACHE_DIR" => mktempdir()) do
+            model = "qwen3-embedding:0.6b"
+            rec = KL.llamacpp_record_path(model)
+            l = KL.Sockets.listen(KL.Sockets.localhost, 0)
+            port = Int(KL.Sockets.getsockname(l)[2])
+            close(l)
+            # A record naming a live process (this one) that doesn't answer: a server busy with
+            # a batch, or still loading its model.
+            KL.write_service_record(rec, KL.ServiceRecord(port, "k"))
+            @test KL.ensure_llamacpp!(model; timeout = 1.0) == ("http://127.0.0.1:$port", "k")
+            @test isempty(KL._LLAMACPP_PROCS)                    # nothing was started
+
+            # Once the recorded process is gone, the record no longer counts.
+            r = KL.read_service_record(rec)
+            gone = KL.ServiceRecord(r.host, r.pid, r.port, r.key, r.heartbeat, r.started * "0")
+            KL.write_service_record(rec, gone)
+            @test KL._llamacpp_live_endpoint(rec, 1.0) === nothing
+        end
+    end
+
     @testset "model names match by tag" begin
         @test KL._model_matches("qwen3-embedding:0.6b", "qwen3-embedding:0.6b")
         @test !KL._model_matches("qwen3-embedding:0.6b", "qwen3-embedding:8b")   # another model

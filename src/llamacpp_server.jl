@@ -273,57 +273,96 @@ llamacpp_server_command(exe, file::AbstractString, port::Integer, key::AbstractS
 
 The `(url, key)` of a llama.cpp server for `model` on this machine, starting one if needed.
 `nothing` when the backend isn't installed, the model file isn't available, or the server didn't
-come up. Concurrent callers share one server.
+come up. Every Kaimon process on this machine shares one server per model.
+
+A server whose recorded process is alive is up: one busy embedding a batch, or still loading its
+model, can be slow to answer, and starting another beside it only takes the memory it needs. A new
+server is started only once the recorded process has exited.
 """
 function ensure_llamacpp!(model::AbstractString; timeout::Real = 120.0)
     model = String(model)
     rec = llamacpp_record_path(model)
-    r = read_service_record(rec)
-    (r !== nothing && record_live_here(r) && _llamacpp_ok(r.port, r.key)) &&
-        return ("http://127.0.0.1:$(r.port)", r.key)
+    ep = _llamacpp_live_endpoint(rec, timeout)
+    ep === nothing || return ep
     lock(_LLAMACPP_LOCK) do
-        r = read_service_record(rec)
-        (r !== nothing && record_live_here(r) && _llamacpp_ok(r.port, r.key)) &&
-            return ("http://127.0.0.1:$(r.port)", r.key)
-        if r !== nothing && r.host == gethostname() && !record_live_here(r)
-            @warn "The llama.cpp server for '$model' has exited; starting a new one" log = llamacpp_log_path(model)
+        with_service_start_lock(rec) do
+            _start_llamacpp_locked!(model, rec, timeout)
         end
-        exe = llamacpp_server_cmd()
-        exe === nothing && return nothing
-        file = embedding_model_file(model)
-        if file === nothing
-            @warn "No model file for '$model': pull it (the [p] key on the Search tab) or put it in $(embedding_model_dir())"
-            return nothing
+    end
+end
+
+"""
+The recorded server's `(url, key)` when its process is alive, once it answers (waiting up to
+`timeout` while it loads or works through a backlog); `nothing` when no live server is recorded.
+"""
+function _llamacpp_live_endpoint(rec::AbstractString, timeout::Real)
+    r = read_service_record(rec)
+    (r !== nothing && record_live_here(r)) || return nothing
+    t0 = time()
+    while !_llamacpp_ok(r.port, r.key)
+        record_live_here(r) || return nothing
+        if time() - t0 > timeout
+            @warn "The llama.cpp server has not answered for $(round(Int, timeout))s; it is still running, so no second one is started" pid = r.pid port = r.port
+            break
         end
-        fixed = llamacpp_fixed_port()
-        port = service_free_port(llamacpp_port_setting(); fixed)
-        if port === nothing
-            @error fixed ? "The llama.cpp server is fixed to port $(llamacpp_port_setting()), which is in use" :
-                           "No free port for the llama.cpp server near $(llamacpp_port_setting())"
-            return nothing
-        end
-        key = new_service_key()
-        log = llamacpp_log_path(model)
-        cmd = llamacpp_server_command(exe, file, port, key)
-        @info "Starting llama.cpp embedding server" model port log
-        logio = open_service_log(log)
-        println(logio, "\n── $(Dates.now()) llama-server for $model on 127.0.0.1:$port ──")
-        flush(logio)
-        proc = run(pipeline(cmd; stdin = devnull, stdout = logio, stderr = logio); wait = false)
-        _LLAMACPP_PROCS[model] = proc
-        write_service_record(rec, ServiceRecord(port, key; pid = getpid(proc)))
-        haskey(_LLAMACPP_BEATS, model) && close(_LLAMACPP_BEATS[model])
-        _LLAMACPP_BEATS[model] = start_service_heartbeat!(rec, () -> _llamacpp_child_alive(model))
-        t0 = time()
-        while time() - t0 < timeout
-            _llamacpp_ok(port, key) && return ("http://127.0.0.1:$port", key)
-            Base.process_running(proc) || break
-            sleep(0.25)
-        end
-        @error "The llama.cpp embedding server did not come up; see its log" model log
-        _stop_llamacpp_locked!(model)
+        sleep(0.5)
+    end
+    return ("http://127.0.0.1:$(r.port)", r.key)
+end
+
+"""
+Start a llama.cpp server for `model`, under `_LLAMACPP_LOCK` and the machine-wide start lock, unless
+another process started one meanwhile.
+"""
+function _start_llamacpp_locked!(model::String, rec::String, timeout::Real)
+    ep = _llamacpp_live_endpoint(rec, timeout)   # another process may have started one
+    ep === nothing || return ep
+    r = read_service_record(rec)
+    if r !== nothing && r.host == gethostname()
+        @warn "The llama.cpp server for '$model' has exited; starting a new one" log = llamacpp_log_path(model)
+    end
+    # A child of ours that the record no longer names is not left running beside the new one.
+    _stop_llamacpp_locked!(model)
+    exe = llamacpp_server_cmd()
+    exe === nothing && return nothing
+    file = embedding_model_file(model)
+    if file === nothing
+        @warn "No model file for '$model': pull it (the [p] key on the Search tab) or put it in $(embedding_model_dir())"
         return nothing
     end
+    fixed = llamacpp_fixed_port()
+    port = service_free_port(llamacpp_port_setting(); fixed)
+    if port === nothing
+        @error fixed ? "The llama.cpp server is fixed to port $(llamacpp_port_setting()), which is in use" :
+                       "No free port for the llama.cpp server near $(llamacpp_port_setting())"
+        return nothing
+    end
+    key = new_service_key()
+    log = llamacpp_log_path(model)
+    cmd = llamacpp_server_command(exe, file, port, key)
+    @info "Starting llama.cpp embedding server" model port log
+    logio = open_service_log(log)
+    println(logio, "\n── $(Dates.now()) llama-server for $model on 127.0.0.1:$port ──")
+    flush(logio)
+    proc = run(pipeline(cmd; stdin = devnull, stdout = logio, stderr = logio); wait = false)
+    _LLAMACPP_PROCS[model] = proc
+    write_service_record(rec, ServiceRecord(port, key; pid = getpid(proc)))
+    haskey(_LLAMACPP_BEATS, model) && close(_LLAMACPP_BEATS[model])
+    _LLAMACPP_BEATS[model] = start_service_heartbeat!(rec, () -> _llamacpp_child_alive(model))
+    t0 = time()
+    while time() - t0 < timeout
+        _llamacpp_ok(port, key) && return ("http://127.0.0.1:$port", key)
+        Base.process_running(proc) || break
+        sleep(0.25)
+    end
+    if Base.process_running(proc)
+        # Still loading: it stays the server, and later callers wait for it.
+        @warn "The llama.cpp embedding server has not answered after $(round(Int, timeout))s; leaving it to finish loading" model log
+        return nothing
+    end
+    @error "The llama.cpp embedding server exited before answering; see its log" model log
+    _stop_llamacpp_locked!(model)
+    return nothing
 end
 
 function _stop_llamacpp_locked!(model::AbstractString)

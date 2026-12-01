@@ -99,6 +99,21 @@ end
         end
     end
 
+    @testset "a live Qdrant another process started is waited for, not started again" begin
+        _with_temp_cache() do dir
+            # A record naming a live process (this one) on a port nothing answers: an instance
+            # still loading its collections.
+            l = K.Sockets.listen(K.Sockets.localhost, 0)
+            port = Int(K.Sockets.getsockname(l)[2])
+            close(l)
+            K.write_service_record(K.qdrant_record_path(), K.ServiceRecord(port, "k"))
+            @test K._QDRANT_PROC[] === nothing
+            problem = K._start_and_await_qdrant(0.5, 1.0)
+            @test K._QDRANT_PROC[] === nothing                 # nothing was spawned
+            @test occursin("no startup progress", problem) || occursin("did not become healthy", problem)
+        end
+    end
+
     @testset "managed Qdrant's config file turns gRPC off" begin
         dir = mktempdir()
         path = K._write_qdrant_config(dir)

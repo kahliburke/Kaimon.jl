@@ -337,8 +337,8 @@ Otherwise, if managed mode is on and the binary is installed, load it (if needed
 spawn a child on loopback (the configured port, else a per-account fallback) with a
 new API key, record it, and poll until ready: `timeout` seconds
 without startup progress in its log, or `max_wait` in total (see
-[`_await_qdrant_healthy`](@ref)). Idempotent and thread-safe: concurrent callers are serialized and only
-one child is ever spawned. Returns `false` (without spawning) when mode is `:off`
+[`_await_qdrant_healthy`](@ref)). Idempotent: callers in every Kaimon process on this machine are
+serialized, and a Qdrant whose recorded process is alive is waited for, never started twice. Returns `false` (without spawning) when mode is `:off`
 or the binary isn't installed.
 """
 function ensure_qdrant!(; timeout::Real = 30.0, max_wait::Real = 600.0)::Bool
@@ -359,26 +359,35 @@ function ensure_qdrant!(; timeout::Real = 30.0, max_wait::Real = 600.0)::Bool
     end
 
     lock(_QDRANT_LOCK) do
-        QdrantClient.refresh!()
-        QdrantClient.ping() && return true  # another caller may have won the race
-        _QDRANT_STARTING[] = true
-        _QDRANT_START_PROBLEM[] = ""
-        try
-            problem = _start_and_await_qdrant(timeout, max_wait)
-            _QDRANT_START_PROBLEM[] = problem
-            isempty(problem)
-        finally
-            _QDRANT_STARTING[] = false
+        with_service_start_lock(qdrant_record_path()) do
+            QdrantClient.refresh!()
+            QdrantClient.ping() && return true  # another caller may have won the race
+            _QDRANT_STARTING[] = true
+            _QDRANT_START_PROBLEM[] = ""
+            try
+                problem = _start_and_await_qdrant(timeout, max_wait)
+                _QDRANT_START_PROBLEM[] = problem
+                isempty(problem)
+            finally
+                _QDRANT_STARTING[] = false
+            end
         end
     end
 end
 
-# The part of `ensure_qdrant!` that runs under `_QDRANT_LOCK` once nothing answers. Returns
-# `""` once Qdrant answers, else why it doesn't, which is also logged.
+# The part of `ensure_qdrant!` that runs under `_QDRANT_LOCK` and the machine-wide start lock
+# once nothing answers. Returns `""` once Qdrant answers, else why it doesn't, which is also logged.
 function _start_and_await_qdrant(timeout::Real, max_wait::Real)::String
-    if !_qdrant_child_alive()
-        rec = qdrant_record_path()
-        r = read_service_record(rec)
+    rec = qdrant_record_path()
+    r = read_service_record(rec)
+    # A Qdrant another Kaimon process on this machine started is up while its process lives, even
+    # before it answers (it loads every collection first): wait for it rather than start a second
+    # one on the same storage.
+    other = !_qdrant_child_alive() && r !== nothing && record_live_here(r)
+    alive = other ? (() -> record_live_here(r)) : _qdrant_child_alive
+    # The other process's instance is reached through its record's port and key.
+    ping = other ? (() -> (QdrantClient.refresh!(); QdrantClient.ping())) : QdrantClient.ping
+    if !other && !_qdrant_child_alive()
         # Qdrant's storage is served by one process; two machines sharing a home directory
         # must not both open it.
         if r !== nothing && r.host != gethostname() && record_fresh(r)
@@ -415,10 +424,12 @@ function _start_and_await_qdrant(timeout::Real, max_wait::Real)::String
     end
 
     log = qdrant_log_path()
-    outcome = _await_qdrant_healthy(QdrantClient.ping, _qdrant_child_alive,
+    outcome = _await_qdrant_healthy(ping, alive,
         () -> filesize(log); timeout, max_wait)
     outcome === :healthy && return ""
-    problem = if outcome === :exited
+    problem = if outcome === :exited && other
+        "The managed Qdrant another Kaimon process started (pid $(r.pid)) exited; see $log"
+    elseif outcome === :exited
         _qdrant_exit_problem(_QDRANT_PROC[].exitcode)
     elseif outcome === :stalled
         "Managed Qdrant made no startup progress for $(timeout)s; see $log"

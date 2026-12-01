@@ -278,6 +278,19 @@ record without a start time, any process with that pid.
 record_live_here(r::ServiceRecord)::Bool =
     r.host == gethostname() && (isempty(r.started) ? _pid_alive(r.pid) : Utils.same_process(r.pid, r.started))
 
+"""
+    with_service_start_lock(f, record_path)
+
+Run `f` holding a lock that every Kaimon process on this machine shares for the service recorded at
+`record_path`: the server, its extensions and agent sessions all load Kaimon and may each find a
+service down at the same moment, and only one of them may start it. A lock whose holder died is
+taken over once it goes stale.
+"""
+function with_service_start_lock(f, record_path::AbstractString)
+    private_dir(dirname(record_path))
+    return FileWatching.Pidfile.mkpidlock(f, String(record_path) * ".lock"; stale_age = 10)
+end
+
 "The record's owner has updated it recently (it may be on another machine)."
 record_fresh(r::ServiceRecord; now::Float64 = time())::Bool = now - r.heartbeat < SERVICE_STALE_S
 
