@@ -755,6 +755,9 @@ function (@main)(ARGS)
         elseif arg == "--embedding-model" && i < length(ARGS)
             i += 1
             embedding_model = ARGS[i]
+        elseif arg == "--channel-config"
+            print_job_channel_config()
+            return
         elseif arg == "--reset-global-prompt"
             _set_global_install_dismissed(false)
             _set_gate_setup_version(0)
@@ -775,6 +778,8 @@ function (@main)(ARGS)
               --setup-defaults            Set up for one person on this machine without the
                                           wizard (for installers), then exit; changes nothing set
               --embedding-model MODEL     With --setup-defaults: the Ollama model code search uses
+              --channel-config            Print the Claude Code channel setup that notifies a
+                                          session when its background jobs finish, then exit
               --reset-global-prompt       Re-enable the "add to global env" prompt
               -h, --help                  Show this help""")
             return

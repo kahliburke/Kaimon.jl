@@ -1,0 +1,160 @@
+using ReTest
+using Kaimon
+using Dates
+using Sockets
+using JSON
+
+# Job-finished notices: finding the client process behind an MCP connection, and the
+# channel bridge (bin/kaimon_channel.jl) that forwards events into a Claude Code session.
+@testset "Job channel" begin
+
+    @testset "host:port parsing" begin
+        @test Kaimon._split_host_port("127.0.0.1:2828") == ("127.0.0.1", 2828)
+        @test Kaimon._split_host_port("[::1]:51234") == ("::1", 51234)
+        @test Kaimon._split_host_port("nohost")[2] === nothing
+        @test Kaimon._is_loopback("127.0.0.1")
+        @test Kaimon._is_loopback("::1")
+        @test !Kaimon._is_loopback("10.0.0.4")
+    end
+
+    @testset "lsof output → client pid" begin
+        out = """
+        p100
+        f10
+        n127.0.0.1:2828->127.0.0.1:51000
+        p200
+        f17
+        n127.0.0.1:51000->127.0.0.1:2828
+        p300
+        f4
+        n[::1]:51000->[::1]:9999
+        """
+        @test Kaimon._pid_from_lsof(out, 51000, 2828) == 200
+        # The server's own end of the connection is never the answer.
+        @test Kaimon._pid_from_lsof(out, 2828, 51000; exclude = 100) === nothing
+        @test Kaimon._pid_from_lsof(out, 51000, 9999) == 300
+        @test Kaimon._pid_from_lsof(out, 51001, 2828) === nothing
+    end
+
+    @testset "/proc/net/tcp → socket inode" begin
+        # 51000 = 0xC738, 2828 = 0x0B0C
+        text = """
+          sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
+           0: 0100007F:0B0C 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 11111 1
+           1: 0100007F:0B0C 0100007F:C738 01 00000000:00000000 00:00000000 00000000  1000        0 22222 1
+           2: 0100007F:C738 0100007F:0B0C 01 00000000:00000000 00:00000000 00000000  1000        0 33333 1
+        """
+        @test Kaimon._inode_from_proc_net_tcp(text, 51000, 2828) == "33333"
+        @test Kaimon._inode_from_proc_net_tcp(text, 51001, 2828) === nothing
+    end
+
+    if Sys.isapple() || Sys.islinux()
+        @testset "client pid of a live loopback connection" begin
+            server = listen(Sockets.localhost, 0)
+            port = Int(getsockname(server)[2])
+            julia = joinpath(Sys.BINDIR, Base.julia_exename())
+            script = "using Sockets; s = connect($port); readline(s)"
+            proc = run(pipeline(`$julia --startup-file=no -e $script`; stderr = devnull);
+                       wait = false)
+            try
+                conn = accept(server)
+                peer_port = Int(getpeername(conn)[2])
+                @test Kaimon.client_pid_for_connection(peer_port, port) == getpid(proc)
+                close(conn)
+            finally
+                kill(proc)
+                close(server)
+            end
+        end
+    end
+
+    # ── The bridge, end to end ────────────────────────────────────────────────
+
+    julia = joinpath(Sys.BINDIR, Base.julia_exename())
+    fake_client = 4_000_000 + rand(1:99_999)   # stands in for the Claude Code pid
+    root = Kaimon.job_channel_root()
+    dir = joinpath(root, string(fake_client))
+
+    function readline_within(io, secs)
+        t = @async readline(io)
+        timedwait(() -> istaskdone(t), secs) == :ok || return nothing
+        return fetch(t)
+    end
+
+    proc = open(setenv(`$julia --startup-file=no $(Kaimon.job_channel_script()) $root`,
+                       merge(Dict(ENV), Dict("CLAUDE_PID" => string(fake_client),
+                                             "CLAUDE_CODE_SESSION_ID" => "sess-1"))),
+                "r+")
+    try
+        @testset "bridge registers and answers the handshake" begin
+            @test timedwait(() -> isfile(joinpath(dir, "bridge.json")), 30.0) == :ok
+            @test Kaimon.job_channel_dir(fake_client) == dir
+
+            # A newer protocol's probe is refused, so the client falls back to initialize.
+            println(proc, """{"jsonrpc":"2.0","id":"probe","method":"server/discover","params":{}}""")
+            r = JSON.parse(readline_within(proc, 30.0))
+            @test r["id"] == "probe" && haskey(r, "error")
+
+            println(proc, """{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}""")
+            r = JSON.parse(readline_within(proc, 30.0))
+            @test r["id"] == 0
+            @test r["result"]["protocolVersion"] == "2025-11-25"
+            @test haskey(r["result"]["capabilities"]["experimental"], "claude/channel")
+            println(proc, """{"jsonrpc":"2.0","method":"notifications/initialized"}""")
+        end
+
+        @testset "a finished eval reaches the bridge as a channel notification" begin
+            sid = "job-channel-test-session"
+            lock(() -> (Kaimon._SESSION_CLIENT_PID[sid] = fake_client), Kaimon._SESSION_CLIENT_LOCK)
+            @test Kaimon.notify_eval_finished(sid, "abcd1234", :completed, "MyProj", 42.25,
+                                              "line one\nline \"two\"")
+            line = readline_within(proc, 30.0)
+            @test line !== nothing
+            n = JSON.parse(line)
+            @test n["method"] == "notifications/claude/channel"
+            @test n["params"]["meta"]["kind"] == "ex"
+            @test n["params"]["meta"]["id"] == "abcd1234"
+            @test n["params"]["meta"]["status"] == "completed"
+            @test occursin("check_eval(eval_id=\"abcd1234\")", n["params"]["content"])
+            @test occursin("line \"two\"", n["params"]["content"])
+            # The event file is consumed.
+            @test timedwait(() -> !any(f -> f != "bridge.json", readdir(dir)), 10.0) == :ok
+        end
+
+        @testset "a backgrounded test run notifies when it finishes" begin
+            sid = "job-channel-test-session"
+            run = Kaimon.TestRun(; id = 987_654, project_path = "/tmp/SomePkg")
+            Kaimon.notify_when_test_run_done!(run, sid)
+            run.status = Kaimon.RUN_PASSED
+            run.total_pass = 7
+            run.finished_at = now()
+            run.reader_done = true
+            Kaimon.test_run_finished!(run)
+            n = JSON.parse(readline_within(proc, 30.0))
+            @test n["params"]["meta"]["kind"] == "run_tests"
+            @test n["params"]["meta"]["id"] == "987654"
+            @test n["params"]["meta"]["status"] == "passed"
+            @test occursin("7 passed", n["params"]["content"])
+
+            # Registering after the run already ended notifies at once.
+            Kaimon.notify_when_test_run_done!(run, sid)
+            n = JSON.parse(readline_within(proc, 30.0))
+            @test n["params"]["meta"]["id"] == "987654"
+        end
+
+        @testset "no bridge, no event" begin
+            @test !Kaimon.notify_eval_finished("", "x", :completed, "P", 1.0, "")
+            @test !Kaimon.notify_eval_finished("unknown-session", "x", :completed, "P", 1.0, "")
+        end
+    finally
+        close(proc.in)
+        timedwait(() -> process_exited(proc), 10.0)
+        process_exited(proc) || kill(proc)
+        delete!(Kaimon._SESSION_CLIENT_PID, "job-channel-test-session")
+    end
+
+    @testset "the bridge removes its directory when the client goes away" begin
+        @test timedwait(() -> !isdir(dir), 10.0) == :ok
+        @test Kaimon.job_channel_dir(fake_client) === nothing
+    end
+end

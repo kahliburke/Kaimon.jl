@@ -225,6 +225,7 @@ one session is connected, that session's project is used.""",
         _push_test_update!(:update, run)
 
         if background_upfront
+            notify_when_test_run_done!(run, _current_mcp_caller())
             return _backgrounded_message(run, estimate, pattern_ignored, pattern;
                                          upfront = true)
         end
@@ -245,6 +246,7 @@ one session is connected, that session's project is used.""",
                 )
             end
             if time() > promote_at
+                notify_when_test_run_done!(run, _current_mcp_caller())
                 return _backgrounded_message(run, estimate, pattern_ignored, pattern;
                                              upfront = false)
             end

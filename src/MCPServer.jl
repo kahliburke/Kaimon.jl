@@ -1212,6 +1212,9 @@ function _hybrid_handler_impl(
         # Update activity timestamp so the reaper doesn't kill active sessions
         if session !== nothing
             Session.update_activity!(session)
+            # Which local process is this session's client, so a background job it starts can
+            # notify it through a channel bridge (job_channel.jl). Once per session.
+            note_session_client!(session.id, http)
             # Record the owning Kaimon agent, so tool dispatch applies its policy and tags its
             # extension calls. The identity comes from the agent's own token, never from a
             # header; a session already bound to one agent refuses another agent's token.

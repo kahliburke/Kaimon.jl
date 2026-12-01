@@ -815,6 +815,9 @@ function execute_via_gate_streaming(
     # Generate eval_id for tracking
     eval_id = bytes2hex(rand(UInt8, 4))  # 8 hex chars
     mgr = GATE_CONN_MGR[]
+    # The MCP session that started this eval. Read here: the task that collects a promoted
+    # job's result is spawned, and spawned tasks don't inherit task-local storage.
+    caller = _current_mcp_caller()
 
     # Record eval start
     if mgr !== nothing
@@ -936,6 +939,7 @@ function execute_via_gate_streaming(
                         "$(icon) Job $eval_id $status after $(elapsed)s";
                         # A requested stop is not a failure; the kind carries it.
                         success = status != :failed)
+                    notify_eval_finished(caller, eval_id, status, dname, elapsed, preview)
                 end
             catch e
                 err_msg = sprint(showerror, e)
@@ -949,6 +953,8 @@ function execute_via_gate_streaming(
                     "ex", dname,
                     "$(status == :cancelled ? "⊘" : "✗") Job $eval_id $(status): $(first(err_msg, 80))";
                     success = status != :failed)
+                notify_eval_finished(caller, eval_id, status, dname,
+                                     time() - promoted_at, err_msg)
             end
         end
 

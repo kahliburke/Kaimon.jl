@@ -192,6 +192,7 @@ include("session_manager.jl")
 include("stress_test.jl")
 include("test_output_parser.jl")
 include("test_runner.jl")
+include("job_channel.jl")     # job-finished notices to Claude Code channel bridges
 include("tui.jl")
 
 # Inline implementation relocated into kaimon_*.jl; the module skeleton

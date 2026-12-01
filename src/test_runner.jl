@@ -329,8 +329,11 @@ function spawn_test_run(
                     push!(run.raw_output, "ERROR: $(sprint(showerror, e))")
                 end
             finally
-                run.reader_done = true
+                # Under the same lock `notify_when_test_run_done!` checks it with, so a caller
+                # registering as the run ends is either seen here or told it already ended.
+                lock(() -> (run.reader_done = true), _TEST_RUN_CALLERS_LOCK)
                 _push_test_update!(:done, run)
+                test_run_finished!(run)
                 # Persist to database
                 _persist_test_run!(run)
             end
