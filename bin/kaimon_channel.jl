@@ -249,8 +249,27 @@ function client_pid()
     return Int(ccall(:getppid, Cint, ()))
 end
 
+"""Whether process `pid` exists (Unix; always true elsewhere, where nothing is removed)."""
+pid_alive(pid::Integer) =
+    !Sys.isunix() || ccall(:kill, Cint, (Cint, Cint), pid, 0) == 0 || Libc.errno() == 1   # EPERM: exists
+
+"""Remove registrations left by bridges that were killed before they could clean up."""
+function remove_stale_registrations(root::AbstractString)
+    for d in (isdir(root) ? readdir(root; join = true) : String[])
+        reg = joinpath(d, "bridge.json")
+        isfile(reg) || continue
+        m = match(r"\"bridge_pid\"\s*:\s*(\d+)", read(reg, String))
+        m === nothing && continue
+        pid_alive(parse(Int, m[1])) || rm(d; recursive = true, force = true)
+    end
+end
+
 function main(args = ARGS; input::IO = stdin, out::IO = stdout)
     root = isempty(args) ? joinpath(homedir(), ".cache", "kaimon", "channels") : args[1]
+    try
+        remove_stale_registrations(root)
+    catch
+    end
     dir = joinpath(root, string(client_pid()))
     mkpath(dir)
     write(joinpath(dir, "bridge.json"),

@@ -102,6 +102,12 @@ using JSON
         return fetch(t)
     end
 
+    # A registration left by a bridge that was killed (its pid no longer exists) is removed
+    # when the next bridge starts.
+    stale = joinpath(root, "123")
+    mkpath(stale)
+    write(joinpath(stale, "bridge.json"), """{"bridge_pid":$(2^30)}""")
+
     proc = open(setenv(`$julia --startup-file=no $(Kaimon.job_channel_script()) $root`,
                        merge(Dict(ENV), Dict("CLAUDE_PID" => string(fake_client),
                                              "CLAUDE_CODE_SESSION_ID" => "sess-1"))),
@@ -110,6 +116,7 @@ using JSON
         @testset "bridge registers and answers the handshake" begin
             @test timedwait(() -> isfile(joinpath(dir, "bridge.json")), 30.0) == :ok
             @test Kaimon.job_channel_dir(fake_client) == dir
+            Sys.isunix() && @test !isdir(stale)
 
             # A newer protocol's probe is refused, so the client falls back to initialize.
             println(proc, """{"jsonrpc":"2.0","id":"probe","method":"server/discover","params":{}}""")
