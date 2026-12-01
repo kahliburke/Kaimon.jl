@@ -110,7 +110,8 @@ using JSON
 
     proc = open(setenv(`$julia --startup-file=no $(Kaimon.job_channel_script()) $root`,
                        merge(Dict(ENV), Dict("CLAUDE_PID" => string(fake_client),
-                                             "CLAUDE_CODE_SESSION_ID" => "sess-1"))),
+                                             "CLAUDE_CODE_SESSION_ID" => "sess-1",
+                                             "KAIMON_CHANNEL_DELIVERY" => "channel"))),
                 "r+")
     try
         @testset "bridge registers and answers the handshake" begin
@@ -184,5 +185,47 @@ using JSON
     @testset "the bridge removes its directory when the client goes away" begin
         @test timedwait(() -> !isdir(dir), 10.0) == :ok
         @test Kaimon.job_channel_dir(fake_client) === nothing
+    end
+
+    # With a messaging socket and token from Claude Code, an event goes to the socket instead.
+    if Sys.isunix()
+        @testset "socket delivery" begin
+            sockdir = mktempdir()
+            sockpath = joinpath(sockdir, "s.sock")
+            server = listen(sockpath)
+            client2 = fake_client + 1
+            dir2 = joinpath(root, string(client2))
+            env = merge(Dict(ENV), Dict("CLAUDE_PID" => string(client2),
+                                        "CLAUDE_CODE_MESSAGING_SOCKET" => sockpath,
+                                        "CLAUDE_CODE_MESSAGING_TOKEN" => "tok123"))
+            delete!(env, "KAIMON_CHANNEL_DELIVERY")
+            p2 = open(setenv(`$julia --startup-file=no $(Kaimon.job_channel_script()) $root`, env), "r+")
+            try
+                @test timedwait(() -> isfile(joinpath(dir2, "bridge.json")), 30.0) == :ok
+                println(p2, """{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}""")
+                @test readline_within(p2, 30.0) !== nothing
+                println(p2, """{"jsonrpc":"2.0","method":"notifications/initialized"}""")
+                sid = "job-channel-socket-session"
+                lock(() -> (Kaimon._SESSION_CLIENT_PID[sid] = client2), Kaimon._SESSION_CLIENT_LOCK)
+                @test Kaimon.notify_eval_finished(sid, "feed0001", :failed, "P", 3.0, "boom")
+                conn = accept(server)
+                auth = JSON.parse(readline_within(conn, 30.0))
+                msg = JSON.parse(readline_within(conn, 30.0))
+                @test auth == Dict("type" => "auth", "token" => "tok123")
+                @test msg["type"] == "user" && msg["priority"] == "next"
+                text = msg["message"]["content"]
+                @test startswith(text, "[kaimon-jobs ")
+                @test occursin("id=\"feed0001\"", text) && occursin("status=\"failed\"", text)
+                @test occursin("check_eval(eval_id=\"feed0001\")", text)
+                close(conn)
+            finally
+                delete!(Kaimon._SESSION_CLIENT_PID, "job-channel-socket-session")
+                close(p2.in)
+                timedwait(() -> process_exited(p2), 10.0)
+                process_exited(p2) || kill(p2)
+                close(server)
+                rm(sockdir; recursive = true, force = true)
+            end
+        end
     end
 end

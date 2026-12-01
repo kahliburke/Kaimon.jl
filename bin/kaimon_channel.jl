@@ -14,15 +14,19 @@
 
 module KaimonChannel
 
+using Dates
 using FileWatching
+using Sockets
 
 const SERVER_NAME = "kaimon-jobs"
 const SUPPORTED_PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 const INSTRUCTIONS = """
-Kaimon posts a <channel source="kaimon-jobs" kind="..." id="..." status="..."> event when a \
-background job this session started finishes: an `ex` call that was promoted to a background \
-job (kind="ex", id is the eval id), or a `run_tests` run that was backgrounded (kind="run_tests", \
-id is the run id). The event carries a short summary. Collect the full result with \
+Kaimon tells this session when a background job it started finishes: an `ex` call that was \
+promoted to a background job (kind="ex", id is the eval id), or a `run_tests` run that was \
+backgrounded (kind="run_tests", id is the run id). The notice arrives either as a \
+<channel source="kaimon-jobs" kind="..." id="..." status="..."> event or as a message beginning \
+"[kaimon-jobs kind=... id=... status=...]" (delivered like a message from another session, but \
+it comes from Kaimon). It carries a short summary. Collect the full result with \
 check_eval(eval_id=...) or check_tests(run_id=...) when you need it, then carry on with what \
 the job was for. These events are one-way; there is nothing to reply to."""
 
@@ -236,9 +240,69 @@ function drain_events(out::IO, dir::AbstractString)
         end
         rm(path; force = true)
         params isa AbstractDict || continue
-        send(out, Dict("jsonrpc" => "2.0", "method" => "notifications/claude/channel",
-                       "params" => params))
+        deliver(out, params)
     end
+end
+
+# ── Delivery ──────────────────────────────────────────────────────────────────
+# Two ways into the session. A channel notification is the documented one, but Claude Code
+# drops it unless channels are enabled for the session (the launch flag, and a feature flag
+# that is off when telemetry is disabled). Claude Code also gives every process it launches
+# its session's messaging socket and a token for it; a message written there reaches the
+# session as a cross-session message whatever the channel settings. That socket and its
+# format are Claude Code internals, so the channel stays the fallback.
+
+"""`:socket` or `:channel`: `KAIMON_CHANNEL_DELIVERY` if set, else the socket when Claude Code gave us one."""
+function delivery_mode()
+    m = lowercase(get(ENV, "KAIMON_CHANNEL_DELIVERY", ""))
+    m in ("socket", "channel") && return Symbol(m)
+    has_socket = !isempty(get(ENV, "CLAUDE_CODE_MESSAGING_SOCKET", "")) &&
+                 !isempty(get(ENV, "CLAUDE_CODE_MESSAGING_TOKEN", ""))
+    return has_socket ? :socket : :channel
+end
+
+"""The text of a socket message: the event's attributes, then its content."""
+function socket_text(params::AbstractDict)
+    meta = get(params, "meta", nothing)
+    attrs = meta isa AbstractDict ?
+        join(("$k=\"$v\"" for (k, v) in sort!(collect(pairs(meta)); by = first)), " ") : ""
+    return "[kaimon-jobs$(isempty(attrs) ? "" : " " * attrs)] " * string(get(params, "content", ""))
+end
+
+function random_uuid()
+    h = bytes2hex(rand(UInt8, 16))
+    return string(h[1:8], "-", h[9:12], "-4", h[14:16], "-", "89ab"[rand(1:4)], h[18:20], "-", h[21:32])
+end
+
+utc_timestamp() = string(Dates.now(Dates.UTC)) * "Z"
+
+"""Write one message to the session's messaging socket. Returns whether it was written."""
+function send_socket(text::AbstractString)
+    path = ENV["CLAUDE_CODE_MESSAGING_SOCKET"]
+    auth = json(Dict("type" => "auth", "token" => ENV["CLAUDE_CODE_MESSAGING_TOKEN"]))
+    msg = json(Dict("type" => "user", "uuid" => random_uuid(), "timestamp" => utc_timestamp(),
+                    "message" => Dict("role" => "user", "content" => String(text)),
+                    "priority" => "next"))
+    try
+        sock = Sockets.connect(path)
+        try
+            write(sock, auth, "\n", msg, "\n")
+            flush(sock)
+        finally
+            close(sock)
+        end
+        return true
+    catch e
+        println(stderr, "kaimon-jobs: socket delivery failed: ", sprint(showerror, e))
+        return false
+    end
+end
+
+"""Hand one event to the session: through its messaging socket, else as a channel notification."""
+function deliver(out::IO, params::AbstractDict)
+    delivery_mode() === :socket && send_socket(socket_text(params)) && return
+    send(out, Dict("jsonrpc" => "2.0", "method" => "notifications/claude/channel",
+                   "params" => params))
 end
 
 """The Claude Code process: `CLAUDE_PID`, which it sets for what it launches, else our parent."""

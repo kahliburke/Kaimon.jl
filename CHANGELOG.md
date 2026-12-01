@@ -5,7 +5,8 @@ Release notes for Kaimon and KaimonGate (`lib/KaimonGate`), newest first. Each e
 ## Kaimon (unreleased)
 
 **New:**
-- **Background-job notices for Claude Code.** When an `ex` promoted to a background job or a backgrounded `run_tests` run finishes, Kaimon tells the Claude Code session that started it through a channel, so the agent no longer has to poll `check_eval` or `check_tests`. `kaimon --channel-config` prints the `.mcp.json` entry for the bridge (`bin/kaimon_channel.jl`, which loads no packages) and the launch flag channels need. Kaimon matches a job to its session by the local client process on the other end of the MCP connection, so it works for clients on the same machine.
+- **Background-job notices for Claude Code.** When an `ex` promoted to a background job or a backgrounded `run_tests` run finishes, Kaimon tells the Claude Code session that started it, so the agent no longer has to poll `check_eval` or `check_tests`. A small MCP server that Claude Code launches (`bin/kaimon_channel.jl`, which loads no packages) delivers the notice on the session's messaging socket, or as a channel event with `KAIMON_CHANNEL_DELIVERY=channel`. `kaimon --channel-config` prints its `.mcp.json` entry. Kaimon matches a job to its session by the local client process on the other end of the MCP connection, so it works for clients on the same machine.
+- A managed Qdrant or llama.cpp server whose process is alive is treated as running even while it is loading or busy: the server, extensions and agent sessions no longer each start their own, and a lock shared between them lets only one start a replacement.
 
 ## Kaimon 2.16.0 (2026-11-30)
 
