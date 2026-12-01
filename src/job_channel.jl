@@ -289,7 +289,10 @@ function notify_eval_finished(caller::AbstractString, eval_id::AbstractString, s
     isempty(caller) && return false
     try
         body = "Background ex job $eval_id on $session_name $status after $(round(elapsed; digits = 1))s."
-        isempty(strip(preview)) || (body *= " Result: " * _notice_excerpt(preview))
+        if !isempty(strip(preview))
+            ex = _notice_excerpt(preview)
+            body *= " Result: " * ex * (endswith(ex, r"[.…!?]") ? "" : ".")
+        end
         body *= " Full output: check_eval(eval_id=\"$eval_id\")."
         return notify_job_channel(caller, body; kind = "ex", id = eval_id, status = status,
                                   session = session_name)
