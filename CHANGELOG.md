@@ -5,7 +5,7 @@ Release notes for Kaimon and KaimonGate (`lib/KaimonGate`), newest first. Each e
 ## Kaimon (unreleased)
 
 **New:**
-- **Background-job notices for Claude Code.** When an `ex` promoted to a background job or a backgrounded `run_tests` run finishes, Kaimon tells the Claude Code session that started it through a channel, so the agent no longer has to poll `check_eval` or `check_tests`. `kaimon --channel-config` prints the `.mcp.json` entry for the bridge (`bin/kaimon_channel.jl`, which loads no packages) and the launch flag channels need. Kaimon matches a job to its session by the local client process on the other end of the MCP connection, so it works on macOS and Linux for clients on the same machine.
+- **Background-job notices for Claude Code.** When an `ex` promoted to a background job or a backgrounded `run_tests` run finishes, Kaimon tells the Claude Code session that started it through a channel, so the agent no longer has to poll `check_eval` or `check_tests`. `kaimon --channel-config` prints the `.mcp.json` entry for the bridge (`bin/kaimon_channel.jl`, which loads no packages) and the launch flag channels need. Kaimon matches a job to its session by the local client process on the other end of the MCP connection, so it works for clients on the same machine.
 
 ## Kaimon 2.16.0 (2026-11-30)
 

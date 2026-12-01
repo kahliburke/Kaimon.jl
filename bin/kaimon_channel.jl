@@ -241,8 +241,13 @@ function drain_events(out::IO, dir::AbstractString)
     end
 end
 
-client_pid() = something(tryparse(Int, get(ENV, "CLAUDE_PID", "")),
-                         Int(ccall(:getppid, Cint, ())))
+"""The Claude Code process: `CLAUDE_PID`, which it sets for what it launches, else our parent."""
+function client_pid()
+    pid = tryparse(Int, get(ENV, "CLAUDE_PID", ""))
+    pid === nothing || return pid
+    Sys.iswindows() && error("CLAUDE_PID is not set; start this from Claude Code")
+    return Int(ccall(:getppid, Cint, ()))
+end
 
 function main(args = ARGS; input::IO = stdin, out::IO = stdout)
     root = isempty(args) ? joinpath(homedir(), ".cache", "kaimon", "channels") : args[1]

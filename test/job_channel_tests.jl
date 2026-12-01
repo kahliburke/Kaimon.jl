@@ -48,7 +48,28 @@ using JSON
         @test Kaimon._inode_from_proc_net_tcp(text, 51001, 2828) === nothing
     end
 
-    if Sys.isapple() || Sys.islinux()
+    @testset "GetExtendedTcpTable rows → client pid" begin
+        be16(p) = UInt8[p >> 8, p & 0xff, 0, 0]
+        le32(x) = reinterpret(UInt8, [htol(UInt32(x))])
+        v4row(lp, rp, pid) = vcat(le32(5), le32(0x0100007f), be16(lp), le32(0x0100007f),
+                                  be16(rp), le32(pid))
+        v4 = vcat(le32(2), v4row(2828, 51000, 100), v4row(51000, 2828, 200))
+        @test length(v4) == 4 + 2 * 24
+        @test Kaimon._pid_from_tcp_table(v4, Kaimon._AF_INET, 51000, 2828) == 200
+        @test Kaimon._pid_from_tcp_table(v4, Kaimon._AF_INET, 2828, 51000; exclude = 100) === nothing
+        @test Kaimon._pid_from_tcp_table(v4, Kaimon._AF_INET, 51001, 2828) === nothing
+
+        loop6 = vcat(zeros(UInt8, 15), UInt8[1])
+        v6row(lp, rp, pid) = vcat(loop6, le32(0), be16(lp), loop6, le32(0), be16(rp),
+                                  le32(5), le32(pid))
+        v6 = vcat(le32(1), v6row(51000, 2828, 300))
+        @test length(v6) == 4 + 56
+        @test Kaimon._pid_from_tcp_table(v6, Kaimon._AF_INET6, 51000, 2828) == 300
+        # A truncated table is read only as far as it goes.
+        @test Kaimon._pid_from_tcp_table(v6[1:40], Kaimon._AF_INET6, 51000, 2828) === nothing
+    end
+
+    if Sys.isapple() || Sys.islinux() || Sys.iswindows()
         @testset "client pid of a live loopback connection" begin
             server = listen(Sockets.localhost, 0)
             port = Int(getsockname(server)[2])

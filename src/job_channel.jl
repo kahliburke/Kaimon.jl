@@ -86,10 +86,19 @@ _is_loopback(host::AbstractString) =
     client_pid_for_connection(client_port, server_port) -> Union{Int,Nothing}
 
 The pid of the local process whose TCP socket has local port `client_port` and is connected to
-`server_port`. `lsof` on macOS, `/proc` on Linux; `nothing` elsewhere or when not found.
+`server_port`: `lsof` on macOS, `/proc` on Linux, `GetExtendedTcpTable` on Windows. `nothing`
+when not found.
 """
 function client_pid_for_connection(client_port::Integer, server_port::Integer)
-    if Sys.isapple()
+    if Sys.iswindows()
+        for af in (_AF_INET, _AF_INET6)
+            table = _windows_tcp_table(af)
+            table === nothing && continue
+            pid = _pid_from_tcp_table(table, af, client_port, server_port; exclude = getpid())
+            pid === nothing || return pid
+        end
+        return nothing
+    elseif Sys.isapple()
         lsof = Sys.which("lsof")
         lsof === nothing && isfile("/usr/sbin/lsof") && (lsof = "/usr/sbin/lsof")
         lsof === nothing && return nothing
@@ -144,6 +153,50 @@ function _inode_from_proc_net_tcp(text::AbstractString, client_port::Integer, se
         lp = tryparse(Int, last(split(fs[2], ':')); base = 16)
         rp = tryparse(Int, last(split(fs[3], ':')); base = 16)
         lp == client_port && rp == server_port && return String(fs[10])
+    end
+    return nothing
+end
+
+const _AF_INET = 2
+const _AF_INET6 = 23
+const _TCP_TABLE_OWNER_PID_CONNECTIONS = 4
+
+"""This machine's connected TCP sockets of family `af`, with owning pids, as the raw
+`MIB_TCPTABLE_OWNER_PID` / `MIB_TCP6TABLE_OWNER_PID` bytes. Windows only."""
+function _windows_tcp_table(af::Integer)
+    size = Ref{UInt32}(0)
+    for _ in 1:3   # the table can grow between the size query and the read
+        buf = Vector{UInt8}(undef, max(size[], 4))
+        rc = ccall((:GetExtendedTcpTable, "iphlpapi"), stdcall, UInt32,
+                   (Ptr{UInt8}, Ref{UInt32}, Cint, UInt32, Cint, UInt32),
+                   buf, size, 0, af, _TCP_TABLE_OWNER_PID_CONNECTIONS, 0)
+        rc == 0 && return buf
+        rc == 122 || return nothing   # anything but ERROR_INSUFFICIENT_BUFFER
+    end
+    return nothing
+end
+
+"""
+Find, in a `GetExtendedTcpTable` result, the owner of the connection from local port
+`client_port` to remote port `server_port`. Rows follow a 4-byte entry count; ports are the
+first two bytes of their field, in network byte order.
+"""
+function _pid_from_tcp_table(buf::AbstractVector{UInt8}, af::Integer, client_port::Integer,
+                             server_port::Integer; exclude::Integer = -1)
+    length(buf) < 4 && return nothing
+    u32(o) = ltoh(reinterpret(UInt32, buf[o+1:o+4])[1])
+    port(o) = (Int(buf[o+1]) << 8) | Int(buf[o+2])
+    # MIB_TCPROW_OWNER_PID: state, local addr, local port, remote addr, remote port, pid.
+    # MIB_TCP6ROW_OWNER_PID: local addr[16], scope, local port, remote addr[16], scope,
+    # remote port, state, pid.
+    rowsize, lport, rport, pidoff = af == _AF_INET6 ? (56, 20, 44, 52) : (24, 8, 16, 20)
+    n = u32(0)
+    for i in 0:Int(n)-1
+        base = 4 + i * rowsize
+        base + rowsize > length(buf) && break
+        port(base + lport) == client_port && port(base + rport) == server_port || continue
+        pid = Int(u32(base + pidoff))
+        pid == exclude || return pid
     end
     return nothing
 end
