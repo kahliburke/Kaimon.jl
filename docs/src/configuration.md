@@ -226,6 +226,28 @@ Edit the per-user half through the TUI Config tab: select a project and press `e
 !!! note "Restarting your own REPL"
     This config applies to sessions **Kaimon spawns**. A REPL you started yourself keeps its own launch flags across `manage_repl(command="restart")` — the gate re-execs with the original argv, so a custom `-J` sysimage, thread count, and heap hint all survive.
 
+### [Test Profiles](@id test-profiles)
+
+A suite that picks a GPU backend, a test group or a thread count from environment variables or flags declares those runs in the project's `kaimon.toml`. An agent then selects one by name with `run_tests(profile="gpu")`. It never passes environment variables or flags itself.
+
+```toml
+[test]                       # applies to every run
+env = { JULIA_NUM_PRECOMPILE_TASKS = "4" }
+
+[test.profiles.gpu]
+env = { MYPKG_GPU = "rocm" }                 # set, overriding Kaimon's own environment
+unset_env = ["HSA_OVERRIDE_GFX_VERSION"]     # removed from the subprocess environment
+threads = "8"                                # --threads
+flags = ["--check-bounds=yes"]               # further Julia flags
+args = ["gpu"]                               # ARGS for runtests.jl, after the pattern
+```
+
+A named profile starts from `[test]`: `env` merges one variable at a time, `unset_env` adds to the list, and `threads`, `flags` and `args` replace the defaults when set. A run without a profile uses `[test]` alone, including one started from the TUI's Tests tab. An unknown profile name is refused with the list of profiles the project defines.
+
+Each run also gets `KAIMON_TEST_RUN_ID` and `KAIMON_TEST_PROFILE` in its environment. The profile is part of a run's identity: a run of the same pattern under another profile is not treated as a duplicate, and its duration estimate comes from runs of that profile only.
+
+`run_tests` with a `project_path` asks for the same approval as `start_session` unless the project is in the allowed list or already has a connected session, because running a suite runs the project's code.
+
 ### Session Preferences
 
 Per-project preferences are matched by project name (case-insensitive directory basename), full path, or `*` wildcard:

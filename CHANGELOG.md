@@ -9,7 +9,11 @@ Release notes for Kaimon and KaimonGate (`lib/KaimonGate`), newest first. Each e
 - Session and extension tools that hand back a job id can send the same notice when the job ends, with `KaimonGate.notify_caller`. KaimonSlate's `eval`, `run`, `add_cell` and `edit_cell` jobs do.
 - A session that gets job notices is told so when it starts a background job and when it checks one, instead of being asked to poll. Sessions without a notice bridge see the polling advice as before.
 - The TUI's Activity tab lists each delivered job notice as a `notice` row, marked with the job's outcome, with its text and the client it went to.
+- **Test profiles** ([#119](https://github.com/kahliburke/Kaimon.jl/issues/119)). A project's `kaimon.toml` can declare `[test]` defaults and named `[test.profiles.<name>]` tables setting environment variables (or removing them), threads, Julia flags and `runtests.jl` ARGS, selected with `run_tests(profile=...)`. The profile is part of a run's identity and duration history, and each run gets `KAIMON_TEST_RUN_ID` and `KAIMON_TEST_PROFILE`.
 - A managed Qdrant or llama.cpp server whose process is alive is treated as running even while it is loading or busy: the server, extensions and agent sessions no longer each start their own, and a lock shared between them lets only one start a replacement.
+
+**Fixes:**
+- `run_tests` with a `project_path` that is not in the allowed projects list and has no connected session asks the user first, as `start_session` does.
 
 ## KaimonGate (unreleased)
 

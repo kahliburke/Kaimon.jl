@@ -102,15 +102,26 @@ runtests.jl reads ARGS — the ReTest `retest(ARGS...)` convention. Plain Test.j
 SafeTestsets, and TestItemRunner ignore it (the whole suite runs); when a pattern
 can't be applied you get an explicit warning rather than a silently-unfiltered run.
 
+`profile` selects a `[test.profiles.<name>]` table from the project's kaimon.toml: the
+environment variables, threads, Julia flags and runtests.jl ARGS for that kind of run
+(a GPU backend, a test group). Without it the run uses the `[test]` defaults. Profiles
+are defined by the project, never passed per call.
+
 Provide either `project_path` (absolute path to the project) or `session`
 (gate session key) to identify the project. If neither is given and only
-one session is connected, that session's project is used.""",
+one session is connected, that session's project is used. A `project_path`
+with no connected session must be in the allowed projects list, as for
+start_session; the user is asked otherwise.""",
     Dict(
         "type" => "object",
         "properties" => Dict(
             "pattern" => Dict(
                 "type" => "string",
                 "description" => "Optional test regex to filter tests (ReTest pattern syntax, e.g., 'security' or 'generate'). Only honored by suites whose runtests.jl forwards ARGS (ReTest's retest(ARGS...)); ignored with a warning by plain Test.jl/SafeTestsets/TestItemRunner. Leave empty to run all tests.",
+            ),
+            "profile" => Dict(
+                "type" => "string",
+                "description" => "Name of a test profile from the project's kaimon.toml ([test.profiles.<name>]). An unknown name lists the profiles the project defines.",
             ),
             "coverage" => Dict(
                 "type" => "boolean",
@@ -135,6 +146,7 @@ one session is connected, that session's project is used.""",
     ),
     function (args)
         pattern = get(args, "pattern", "")
+        profile_name = string(get(args, "profile", ""))
         coverage_enabled = get(args, "coverage", false)
         verbose_arg = get(args, "verbose", 1)
         verbose = verbose_arg isa Int ? verbose_arg : parse(Int, verbose_arg)
@@ -172,6 +184,18 @@ one session is connected, that session's project is used.""",
             end
         end
 
+        # Running a suite runs the project's code, so a path named by the agent needs the same
+        # consent as spawning a session there. A project the user already has a session for
+        # needs none.
+        if !isempty(explicit_path) && !_has_connected_session(project_path)
+            refusal = _project_consent_refusal(project_path; doing = "run the tests of",
+                                               tool = "run_tests", not_done = "🧪 Tests not started")
+            refusal === nothing || return refusal
+        end
+
+        profile = resolve_test_profile(project_path, profile_name)
+        profile isa String && return "🧪 Tests not started — $profile"
+
         # The project may request a Julia that isn't installed. Offer to install it before
         # running, so the suite isn't resolved and tested on a Julia the project doesn't
         # support.
@@ -191,7 +215,7 @@ one session is connected, that session's project is used.""",
         # pass misleadingly. Identical re-invocations get the running handle back;
         # different ones are told to wait, because silently returning a run of something
         # else would be worse than saying no.
-        existing = find_running_test_run(project_path, pattern, cov_on)
+        existing = find_running_test_run(project_path, pattern, cov_on, profile.name)
         if existing !== nothing
             elapsed = (now() - existing.started_at).value / 1000.0
             return "🧪 Already running as run $(existing.id) ($(format_duration(elapsed))) " *
@@ -200,7 +224,7 @@ one session is connected, that session's project is used.""",
         in_flight = project_test_runs(project_path)
         if length(in_flight) >= test_concurrency()
             other = first(in_flight)
-            scope = isempty(other.pattern) ? "full suite" : "\"$(other.pattern)\""
+            scope = _run_scope(other.pattern, other.profile)
             elapsed = (now() - other.started_at).value / 1000.0
             return "🧪 Not started — run $(other.id) already in flight for this project " *
                    "($scope, $(format_duration(elapsed))); runs are serialised. " *
@@ -211,7 +235,7 @@ one session is connected, that session's project is used.""",
         # Predict from history for THIS exact invocation. A known-slow run is backgrounded
         # before it starts; an unknown one runs in the foreground and is promoted on the
         # clock, which records a duration so the next one is predictable.
-        estimate = estimate_test_duration(project_path, pattern, cov_on)
+        estimate = estimate_test_duration(project_path, pattern, cov_on, profile.name)
         threshold = test_promote_after()
         background_upfront = estimate !== nothing && estimate > threshold
 
@@ -219,7 +243,7 @@ one session is connected, that session's project is used.""",
             on_progress("Spawning test subprocess for $(basename(project_path))...")
 
         run = spawn_test_run(project_path; pattern = pattern, verbose = verbose,
-                             coverage = cov_on)
+                             coverage = cov_on, profile = profile)
 
         # Push to TUI buffer so the Tests tab picks it up
         _push_test_update!(:update, run)
@@ -255,6 +279,20 @@ one session is connected, that session's project is used.""",
         return _finish_and_format(run, project_path, pattern, pattern_ignored, cov_on)
     end
 )
+
+"""How a run is described to an agent: the pattern (or "full suite") and its profile."""
+_run_scope(pattern::AbstractString, profile::AbstractString) =
+    (isempty(pattern) ? "full suite" : "\"$pattern\"") *
+    (isempty(profile) ? "" : ", profile $profile")
+
+"""Whether a gate session for `project_path` is connected."""
+function _has_connected_session(project_path::AbstractString)
+    mgr = GATE_CONN_MGR[]
+    mgr === nothing && return false
+    target = normalize_path(String(project_path))
+    return any(c -> !isempty(c.project_path) && normalize_path(c.project_path) == target,
+               connected_sessions(mgr))
+end
 
 """Wait out the reader/process, then render the completed run exactly as `run_tests`
 always has. Shared with `check_tests` so a finished run reads identically either way."""
@@ -311,7 +349,7 @@ function _backgrounded_message(
     upfront::Bool,
     caller::AbstractString = "",
 )
-    scope = isempty(pattern) ? "full suite" : "\"$pattern\""
+    scope = _run_scope(pattern, run.profile)
     when = upfront ? "" : " after $(format_duration(test_promote_after()))"
     eta = estimate === nothing ? "no estimate yet" : "~$(format_duration(estimate))"
     warning = pattern_ignored ? "\n⚠️  pattern \"$pattern\" NOT applied — whole suite running." : ""
@@ -351,9 +389,9 @@ have returned, failures included. No arguments lists runs still in flight.""",
             lines = ["Running test suites:"]
             for r in running
                 elapsed = (now() - r.started_at).value / 1000.0
-                est = estimate_test_duration(r.project_path, r.pattern, r.coverage)
+                est = estimate_test_duration(r.project_path, r.pattern, r.coverage, r.profile)
                 eta = est === nothing ? "" : " of ~$(format_duration(est))"
-                scope = isempty(r.pattern) ? "full suite" : "\"$(r.pattern)\""
+                scope = _run_scope(r.pattern, r.profile)
                 push!(lines,
                     "  id=$(r.id)  $(basename(r.project_path))  $scope  " *
                     "$(format_duration(elapsed))$eta elapsed")
@@ -381,7 +419,7 @@ have returned, failures included. No arguments lists runs still in flight.""",
 
         if run.status == RUN_RUNNING
             elapsed = (now() - run.started_at).value / 1000.0
-            est = estimate_test_duration(run.project_path, run.pattern, run.coverage)
+            est = estimate_test_duration(run.project_path, run.pattern, run.coverage, run.profile)
             p = run.total_pass > 0 ? run.total_pass :
                 sum((r.pass_count for r in run.results), init = 0)
             f = run.total_fail > 0 ? run.total_fail :

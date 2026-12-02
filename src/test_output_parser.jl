@@ -67,6 +67,7 @@ mutable struct TestRun
     julia_requested::String       # `[launch] julia_version` the project asked for, if any.
                                   # Compared against what actually ran, so a substituted Julia
                                   # is reported here rather than only in the server log
+    profile::String               # `[test.profiles.<name>]` the run used; "" for the defaults
 end
 
 function TestRun(;
@@ -74,6 +75,7 @@ function TestRun(;
     project_path::String = "",
     pattern::String = "",
     coverage::Bool = false,
+    profile::String = "",
 )
     return TestRun(
         id,
@@ -97,6 +99,7 @@ function TestRun(;
         "",
         "",
         "",
+        profile,
     )
 end
 
@@ -661,6 +664,8 @@ function format_test_summary(run::TestRun)::String
         buf,
         "Pass: $(run.total_pass) | Fail: $(run.total_fail) | Error: $(run.total_error) | Total: $(run.total_tests) | Duration: $duration",
     )
+
+    isempty(run.profile) || println(buf, "Profile: $(run.profile)")
 
     if !isempty(run.julia_version)
         line = "Julia: $(run.julia_version)"

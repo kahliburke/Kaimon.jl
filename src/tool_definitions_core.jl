@@ -719,7 +719,7 @@ caller maps `:unsupported` back to the static allow-list guidance."""
 # on failure, surfaces `:timeout` (agent retries) instead of a dead-end error.
 _caps_may_elicit(caps) = (caps isa AbstractDict && !isempty(caps)) ? haskey(caps, "elicitation") : true
 
-function _elicit_session_consent(path::AbstractString)
+function _elicit_session_consent(path::AbstractString; doing::AbstractString = "start a Julia session for")
     caller = _current_mcp_caller()
     isempty(caller) && return :unsupported
     session = lock(STANDALONE_SESSIONS_LOCK) do
@@ -745,7 +745,7 @@ function _elicit_session_consent(path::AbstractString)
     who = let n = get(session.client_info, "name", "")
         isempty(string(n)) ? "An agent" : string(n)
     end
-    msg = "$who wants to start a Julia session for the project:\n$path\n\n" *
+    msg = "$who wants to $doing the project:\n$path\n\n" *
           "Accept to allow. Check \"Always allow\" to add it to your allowed-projects " *
           "list and skip this prompt next time."
     # Cap the wait under the client's tool-call timeout (~60s) so we always return
@@ -760,6 +760,33 @@ function _elicit_session_consent(path::AbstractString)
     content = get(res, "content", nothing)
     remember = content isa AbstractDict && get(content, "remember", false) === true
     return remember ? :always : :once
+end
+
+"""
+    _project_consent_refusal(path; doing, tool, not_done) -> Union{Nothing,String}
+
+`nothing` when `path` is in the allowed list or the user approves it now through an MCP
+prompt; otherwise the reply telling the agent why `tool` did nothing and what the user can
+do. "Always allow" in the prompt adds the project to the allowed list. Shared by the tools
+that run a project's code in a process Kaimon starts (`start_session`, `run_tests`).
+"""
+function _project_consent_refusal(
+    path::AbstractString;
+    doing::AbstractString = "start a Julia session for",
+    tool::AbstractString = "start_session",
+    not_done::AbstractString = "Session not started",
+)
+    p = String(path)
+    is_project_allowed(p) && return nothing
+    decision = _elicit_session_consent(p; doing)
+    decision == :always && (allow_project!(p); return nothing)
+    decision == :once && return nothing
+    decision == :denied && return "$not_done — you declined to allow $tool for $path."
+    decision == :timeout &&
+        return "$not_done: no response to the approval prompt within $(round(Int, elicitation_timeout()))s. Ask the user to approve the prompt in their client, then call $tool again."
+    decision == :undeliverable &&
+        return "$not_done — $path isn't in the allowed list, and no approval prompt could be delivered to your client, so the user was never asked. This is not a timeout and not a refusal: nothing was displayed to them. Ask the user to allow this project in Kaimon (Config tab [p], or the \"projects\" list in ~/.config/kaimon/projects.json), then call $tool again. Or the user can start a Julia REPL for the project themselves and run KaimonGate.serve(): the allow-list only governs what an agent starts, so that session needs no approval — find it with `ping` and use it directly."
+    return "Error: this project isn't in the allowed list, and your client declared no support for approval prompts. Ask the user to allow it from the Kaimon TUI Config tab [p], or to add it to \"projects\" in ~/.config/kaimon/projects.json (the route that works when Kaimon runs headless), or to reconnect with a client that can show approval prompts."
 end
 
 # ── A project's requested Julia version ──────────────────────────────────────
@@ -986,22 +1013,8 @@ Call with no `project_path` to list allowed projects and their status.""",
         # elicitation (the prompt renders in the agent's own client). "Allow
         # always" remembers the consent; clients without elicitation fall back to
         # the static guidance.
-        if !is_project_allowed(path)
-            decision = _elicit_session_consent(path)
-            if decision == :always
-                allow_project!(path)
-            elseif decision == :once
-                # proceed for this spawn only, without persisting
-            elseif decision == :denied
-                return "Session not started — you declined to allow a Julia session for $path."
-            elseif decision == :timeout
-                return "No response to the approval prompt within $(round(Int, elicitation_timeout()))s, so no session was started. Ask the user to approve the prompt in their client, then call start_session again."
-            elseif decision == :undeliverable
-                return "Session not started — $path isn't in the allowed list, and no approval prompt could be delivered to your client, so the user was never asked. This is not a timeout and not a refusal: nothing was displayed to them. Ask the user to allow this project in Kaimon (Config tab [p], or the \"projects\" list in ~/.config/kaimon/projects.json), then call start_session again. Or the user can start a Julia REPL for the project themselves and run KaimonGate.serve(): the allow-list only governs sessions an agent spawns, so that session needs no approval — find it with `ping` and use it directly rather than calling start_session."
-            else  # :unsupported
-                return "Error: this project isn't in the allowed list, and your client declared no support for approval prompts. Ask the user to allow it from the Kaimon TUI Config tab [p], or to add it to \"projects\" in ~/.config/kaimon/projects.json (the route that works when Kaimon runs headless), or to reconnect with a client that can show approval prompts."
-            end
-        end
+        refusal = _project_consent_refusal(path)
+        refusal === nothing || return refusal
 
         # The project may request a Julia that isn't installed. Offer to install it before
         # spawning, so the session isn't created on a Julia the project doesn't support.

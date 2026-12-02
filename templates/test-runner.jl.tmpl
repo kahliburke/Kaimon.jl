@@ -4,13 +4,14 @@
 # by construction — and the cached test/Manifest + precompiled deps make repeat runs fast.
 # Patches Test.jl IN-PROCESS to stream structured TESTSET markers. (No Pkg.test sandbox, so
 # no per-run rebuild; no `--load`, so no precompile-worker hazards.)
-# Args: project_path [pattern] [verbose]
+# Args: project_path [pattern] [verbose] [extra ARGS for runtests.jl...]
 import Pkg
 import TOML
 
 project_path = ARGS[1]
 pattern = length(ARGS) >= 2 ? ARGS[2] : ""
 verbose_level = length(ARGS) >= 3 ? parse(Int, ARGS[3]) : 1
+extra_args = ARGS[4:end]
 
 # Save the REAL stdout now, before any test can rebind `Base.stdout` (e.g. an eval-capture
 # mux). All TEST_RUNNER control markers go through this saved handle so the parent's parser
@@ -259,6 +260,7 @@ try
     old_args = copy(ARGS)
     empty!(ARGS)
     !isempty(pattern) && push!(ARGS, pattern)
+    append!(ARGS, extra_args)
 
     try
         include(runtests_path)

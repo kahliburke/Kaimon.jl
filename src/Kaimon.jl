@@ -190,6 +190,7 @@ include("projects_config.jl")
 include("julia_versions.jl")   # portable [launch] julia_version → a juliaup-installed binary
 include("session_manager.jl")
 include("stress_test.jl")
+include("test_profiles.jl")
 include("test_output_parser.jl")
 include("test_runner.jl")
 include("job_channel.jl")     # job-finished notices to Claude Code channel bridges

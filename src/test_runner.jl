@@ -89,7 +89,7 @@ running_test_runs() =
     end
 
 """
-    find_running_test_run(project_path, pattern, coverage) -> Union{TestRun,Nothing}
+    find_running_test_run(project_path, pattern, coverage, profile="") -> Union{TestRun,Nothing}
 
 An in-flight run of this exact invocation, or `nothing`. Used to hand back an existing run
 rather than spawning a duplicate that would just contend for the same cores.
@@ -98,10 +98,11 @@ function find_running_test_run(
     project_path::String,
     pattern::String,
     coverage::Bool,
+    profile::String = "",
 )::Union{TestRun,Nothing}
     for r in running_test_runs()
         r.project_path == project_path && r.pattern == pattern && r.coverage == coverage &&
-            return r
+            r.profile == profile && return r
     end
     return nothing
 end
@@ -136,7 +137,7 @@ function test_promote_after()::Float64
 end
 
 """
-    estimate_test_duration(project_path, pattern, coverage) -> Union{Float64,Nothing}
+    estimate_test_duration(project_path, pattern, coverage, profile="") -> Union{Float64,Nothing}
 
 Median duration in seconds of recent runs of this exact invocation, or `nothing` when
 there's no history for it.
@@ -152,11 +153,12 @@ function estimate_test_duration(
     project_path::String,
     pattern::String,
     coverage::Bool,
+    profile::String = "",
 )::Union{Float64,Nothing}
     # Estimation is an optimisation, so a DB problem must not fail the test run — but log
     # it rather than swallowing it silently, or a broken query looks like "no history".
     durations = try
-        Database.get_test_run_durations(project_path, pattern, coverage)
+        Database.get_test_run_durations(project_path, pattern, coverage; profile)
     catch e
         @debug "Test duration lookup failed" exception = (e, catch_backtrace())
         Float64[]
@@ -189,9 +191,10 @@ function format_duration(secs::Real)
 end
 
 """
-    spawn_test_run(project_path::String; pattern="", verbose=1) -> TestRun
+    spawn_test_run(project_path::String; pattern="", verbose=1, coverage=false, profile=TestProfile()) -> TestRun
 
-Spawn a Julia subprocess to run tests for the given project.
+Spawn a Julia subprocess to run tests for the given project, launched with `profile` (the
+project's `[test]` defaults unless a named profile is passed).
 Returns a TestRun immediately with status=RUN_RUNNING.
 A background task reads stdout line-by-line and updates the TestRun.
 """
@@ -200,6 +203,7 @@ function spawn_test_run(
     pattern::String = "",
     verbose::Int = 1,
     coverage::Bool = false,
+    profile::TestProfile = first(load_test_profiles(project_path)),
 )::TestRun
     run_id = lock(_TUI_TEST_LOCK) do
         _TEST_RUN_COUNTER[] += 1
@@ -211,6 +215,7 @@ function spawn_test_run(
         project_path = project_path,
         pattern = pattern,
         coverage = coverage,
+        profile = profile.name,
     )
     _register_live_run!(run)
 
@@ -238,6 +243,11 @@ function spawn_test_run(
     delete!(env, "JULIA_PROJECT")
     # Where a project without test/Project.toml keeps the env built from its [extras]/[targets].
     get!(env, "KAIMON_TEST_ENV_CACHE", joinpath(kaimon_cache_dir(), "test-envs"))
+    apply_test_profile_env!(env, profile)
+    # So a suite or a wrapper script can tell it is running under Kaimon, and as which run.
+    env["KAIMON_TEST_RUN_ID"] = string(run_id)
+    env["KAIMON_TEST_PROFILE"] = profile.name
+    profile_flags = test_profile_flags(profile)
     # `--code-coverage=@<project>` makes the subprocess emit <file>.jl.<pid>.cov files on exit for
     # code under the project only (the suite runs in-process via include); `user` would also
     # instrument every dependency and leave .cov files in their installed sources. Julia matches
@@ -258,7 +268,7 @@ function spawn_test_run(
     # business on the user's terminal in any case.
     cmd = pipeline(
         setenv(
-            `$julia_exe --startup-file=no $sysimage_flag $cov_flag $script_path $project_path $pattern $verbose`,
+            `$julia_exe --startup-file=no $sysimage_flag $cov_flag $profile_flags $script_path $project_path $pattern $verbose $(profile.args)`,
             env,
         );
         stdin = devnull,
@@ -485,7 +495,8 @@ function _persist_test_run!(run::TestRun)
              status = status_str, pattern = run.pattern,
              total_pass = run.total_pass, total_fail = run.total_fail,
              total_error = run.total_error, total_tests = run.total_tests,
-             duration_ms = duration_ms, summary = summary_short, coverage = run.coverage),
+             duration_ms = duration_ms, summary = summary_short, coverage = run.coverage,
+             profile = run.profile),
             [(name = r.name, depth = r.depth, pass_count = r.pass_count, fail_count = r.fail_count,
               error_count = r.error_count, total_count = r.total_count) for r in run.results],
             [(file = f.file, line = f.line, expression = f.expression, evaluated = f.evaluated,
