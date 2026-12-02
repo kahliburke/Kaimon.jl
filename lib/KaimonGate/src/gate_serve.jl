@@ -1059,3 +1059,22 @@ Kaimon already streams).
 """
 current_agent_id() = let v = get(task_local_storage(), :gate_agent_id, ""); isempty(v) ? nothing : v end
 
+"""
+    notify_caller(caller, content; meta...) -> Nothing
+
+Send a short notice to the agent session `caller` (a [`current_caller`](@ref) value), for
+example that a background job a tool handed back as a job id has finished. Kaimon passes it to
+the session's job-notice bridge when it has one and drops it otherwise, so a tool can call this
+unconditionally. `meta` becomes the notice's attributes: give `kind` (the tool), `id` (the job)
+and `status`.
+
+Capture the caller inside the tool handler, before spawning the work: task-local storage is
+not inherited by spawned tasks, so `current_caller()` is `nothing` there.
+"""
+function notify_caller(caller::AbstractString, content::AbstractString; meta...)
+    isempty(caller) && return nothing
+    _publish_stream("caller_notice", (caller = String(caller), content = String(content),
+                                      meta = Dict{String,String}(string(k) => string(v) for (k, v) in meta)))
+    return nothing
+end
+

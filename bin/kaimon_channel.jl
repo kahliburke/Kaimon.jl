@@ -23,12 +23,14 @@ const SUPPORTED_PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-
 const INSTRUCTIONS = """
 Kaimon tells this session when a background job it started finishes: an `ex` call that was \
 promoted to a background job (kind="ex", id is the eval id), or a `run_tests` run that was \
-backgrounded (kind="run_tests", id is the run id). The notice arrives either as a \
-<channel source="kaimon-jobs" kind="..." id="..." status="..."> event or as a message beginning \
-"[kaimon-jobs kind=... id=... status=...]" (delivered like a message from another session, but \
-it comes from Kaimon). It carries a short summary. Collect the full result with \
-check_eval(eval_id=...) or check_tests(run_id=...) when you need it, then carry on with what \
-the job was for. These events are one-way; there is nothing to reply to."""
+backgrounded (kind="run_tests", id is the run id). Session and extension tools that hand back \
+a job id send one too (kind names the tool, e.g. kind="slate.eval"). The notice arrives either \
+as a <channel source="kaimon-jobs" kind="..." id="..." status="..."> event or as a message \
+beginning "[kaimon-jobs kind=... id=... status=...]" (delivered like a message from another \
+session, but it comes from Kaimon). It carries a short summary and says how to collect the \
+result: check_eval(eval_id=...) for ex, check_tests(run_id=...) for run_tests, or the tool the \
+notice names. Collect it when you need it, then carry on with what the job was for. These \
+events are one-way; there is nothing to reply to."""
 
 # ── Minimal JSON ──────────────────────────────────────────────────────────────
 # Enough to read JSON-RPC messages: objects, arrays, strings, numbers, true/false/null.

@@ -171,6 +171,25 @@ using JSON
             @test n["params"]["meta"]["id"] == "987654"
         end
 
+        @testset "a gate tool's notice is passed to its caller's bridge" begin
+            sid = "job-channel-test-session"
+            gate = (name = "ext-slate", display_name = "slate")
+            # The frame KaimonGate.notify_caller publishes.
+            data = (caller = sid, content = "Background slate.run job sj4 finished.",
+                    meta = Dict("kind" => "slate.run", "id" => "sj4", "status" => "ok"))
+            @test Kaimon._forward_caller_notice(gate, data)
+            n = JSON.parse(readline_within(proc, 30.0))
+            @test n["params"]["meta"]["kind"] == "slate.run"
+            @test n["params"]["meta"]["id"] == "sj4"
+            @test n["params"]["meta"]["session"] == "slate"
+            @test n["params"]["content"] == "Background slate.run job sj4 finished."
+
+            @test !Kaimon._forward_caller_notice(gate, (caller = sid, content = "no meta"))
+            @test !Kaimon._forward_caller_notice(gate, "not a notice")
+            @test !Kaimon._forward_caller_notice(gate, (caller = "unknown-session", content = "x",
+                                                        meta = Dict{String,String}()))
+        end
+
         @testset "no bridge, no event" begin
             @test !Kaimon.notify_eval_finished("", "x", :completed, "P", 1.0, "")
             @test !Kaimon.notify_eval_finished("unknown-session", "x", :completed, "P", 1.0, "")

@@ -118,6 +118,18 @@ function _split_stash(data::AbstractString)
     return (String(data[1:prevind(data, eq_idx)]), String(data[nextind(data, eq_idx):end]))
 end
 
+"""Pass a gate's `KaimonGate.notify_caller` notice to its caller's job-notice bridge, tagged
+with the gate it came from. A malformed notice is dropped."""
+function _forward_caller_notice(conn, data)
+    data isa NamedTuple && all(k -> hasfield(typeof(data), k), (:caller, :content, :meta)) || return false
+    caller, content, meta = data.caller, data.content, data.meta
+    caller isa AbstractString && content isa AbstractString && meta isa AbstractDict || return false
+    dname = isempty(conn.display_name) ? conn.name : conn.display_name
+    attrs = Dict{Symbol,String}(Symbol(k) => _notice_excerpt(string(v), 80) for (k, v) in meta)
+    attrs[:session] = dname
+    return notify_job_channel(caller, _notice_excerpt(content, 1000); attrs...)
+end
+
 """Route one decoded stream frame from `conn`: per-request inboxes, debug state, job stash
 updates, and the `messages`/`pub_events` collections [`drain_stream_messages!`](@ref) returns."""
 function _route_stream_message!(mgr::ConnectionManager, conn, raw, messages, pub_events)
@@ -148,6 +160,11 @@ function _route_stream_message!(mgr::ConnectionManager, conn, raw, messages, pub
         else
             _push_log!(:warn, "panel_push malformed: session=$skey data=$(repr(raw_data))")
         end
+        return nothing
+    end
+
+    if ch == "caller_notice"
+        _forward_caller_notice(conn, get(msg, :data, nothing))
         return nothing
     end
 
