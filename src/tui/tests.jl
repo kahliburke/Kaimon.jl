@@ -70,7 +70,7 @@ function _sync_tests_table!(m::KaimonModel)
         end
 
         push!(col_status, status_span)
-        push!(col_project, project_name)
+        push!(col_project, isempty(run.profile) ? project_name : "$project_name · $(run.profile)")
 
         pass_str = run.total_pass > 0 ? string(run.total_pass) : ""
         fail_total = run.total_fail + run.total_error
@@ -106,7 +106,7 @@ function _sync_tests_table!(m::KaimonModel)
         ];
         selected = display_sel,
         block = Block(
-            title = "Test Runs ($n) [r]un [x]cancel $follow_str",
+            title = "Test Runs ($n) [r]un [R]erun [x]cancel $follow_str",
             border_style = _pane_border(m, TAB_TESTS, 1),
             title_style = _pane_title(m, TAB_TESTS, 1),
         ),
@@ -662,6 +662,7 @@ end
 function _handle_tests_key!(m::KaimonModel, evt::KeyEvent)
     @match evt.char begin
         'r' => _start_test_run_from_tui!(m)
+        'R' => _rerun_selected_test_run!(m)
         'o' => begin
             m.test_view_mode = m.test_view_mode == :results ? :output : :results
             _reset_test_panes!(m)
@@ -721,7 +722,9 @@ function _handle_tests_escape!(m::KaimonModel)
     # If no running test, do nothing (don't quit)
 end
 
-"""Start a test run from the TUI. Shows a session picker if multiple testable sessions exist."""
+"""Start a test run from the TUI. With more than one connected session that has tests, or a
+project that defines test profiles, a picker offers each session's default run and each of its
+profiles."""
 function _start_test_run_from_tui!(m::KaimonModel)
     mgr = m.conn_mgr
     conns = mgr !== nothing ? connected_sessions(mgr) : REPLConnection[]
@@ -742,28 +745,54 @@ function _start_test_run_from_tui!(m::KaimonModel)
         return
     end
 
-    if length(testable) == 1
-        m.test_status_msg = ""
-        _launch_test_run!(m, testable[1].project_path)
+    items = _test_run_choices(testable)
+    m.test_status_msg = ""
+    if length(items) == 1
+        _launch_test_run!(m, items[1].project_path; profile = items[1].profile)
         return
     end
-
-    # Multiple sessions with tests — open picker
-    m.test_status_msg = ""
-    m.test_session_picker_items = [
-        (label = isempty(c.display_name) ? c.name : c.display_name, project_path = c.project_path)
-        for c in testable
-    ]
+    m.test_session_picker_items = items
     m.test_session_picker_selected = 1
     m.test_session_picker_open = true
 end
 
-"""Launch a test run for the given project path."""
-function _launch_test_run!(m::KaimonModel, project_path::String)
-    run = spawn_test_run(project_path)
+"""One choice per session for its default run, then one per test profile its project defines."""
+function _test_run_choices(conns)
+    items = @NamedTuple{label::String, project_path::String, profile::String}[]
+    for c in conns
+        label = isempty(c.display_name) ? c.name : c.display_name
+        push!(items, (label = label, project_path = c.project_path, profile = ""))
+        _, profiles = load_test_profiles(c.project_path)
+        for name in sort!(collect(keys(profiles)))
+            push!(items, (label = "$label · $name", project_path = c.project_path, profile = name))
+        end
+    end
+    return items
+end
+
+"""Launch a test run for the given project path, under the named test profile (`""` for the
+project's `[test]` defaults)."""
+function _launch_test_run!(m::KaimonModel, project_path::String; profile::String = "",
+                           pattern::String = "", coverage::Bool = false)
+    p = resolve_test_profile(project_path, profile)
+    if p isa String
+        m.test_status_msg = p
+        _push_log!(:warn, p)
+        return
+    end
+    run = spawn_test_run(project_path; pattern, coverage, profile = p)
     push!(m.test_runs, run)
     m.selected_test_run = length(m.test_runs)
     _reset_test_panes!(m)
+end
+
+"""Run the selected run again: same project, pattern, coverage and profile."""
+function _rerun_selected_test_run!(m::KaimonModel)
+    sel = m.selected_test_run
+    (sel >= 1 && sel <= length(m.test_runs)) || return
+    r = m.test_runs[sel]
+    _launch_test_run!(m, r.project_path; profile = r.profile, pattern = r.pattern,
+                      coverage = r.coverage)
 end
 
 """Handle key input inside the session picker dialog."""
@@ -781,9 +810,9 @@ function _handle_test_picker_key!(m::KaimonModel, evt::KeyEvent)
         end
         :enter => begin
             sel = clamp(m.test_session_picker_selected, 1, n)
-            proj = m.test_session_picker_items[sel].project_path
+            item = m.test_session_picker_items[sel]
             m.test_session_picker_open = false
-            _launch_test_run!(m, proj)
+            _launch_test_run!(m, item.project_path; profile = item.profile)
         end
         _ => nothing
     end
@@ -802,14 +831,14 @@ function _view_test_session_picker(m::KaimonModel, area::Rect, buf::Buffer)
     border_s = tstyle(:accent, bold = true)
     inner = if animations_enabled()
         border_shimmer!(buf, rect, border_s.fg, m.tick; box = BOX_HEAVY, intensity = 0.12)
-        title = "Choose Session"
+        title = "Choose Test Run"
         rect.width > length(title) + 4 &&
             set_string!(buf, rect.x + 2, rect.y, title, border_s)
         Rect(rect.x + 1, rect.y + 1, max(0, rect.width - 2), max(0, rect.height - 2))
     else
         render(
             Block(
-                title = "Choose Session",
+                title = "Choose Test Run",
                 border_style = border_s,
                 title_style = border_s,
                 box = BOX_HEAVY,
@@ -831,7 +860,7 @@ function _view_test_session_picker(m::KaimonModel, area::Rect, buf::Buffer)
     max_y = bottom(inner)
     max_w = inner.width - 2
 
-    set_string!(buf, x, y, "Select a session to run tests for:", tstyle(:text_dim))
+    set_string!(buf, x, y, "Select a session, or one of its test profiles:", tstyle(:text_dim))
     y += 1
     y <= max_y && (set_string!(buf, x, y, "─"^min(max_w, 56), tstyle(:border)); y += 1)
 

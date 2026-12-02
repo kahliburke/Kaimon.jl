@@ -312,8 +312,8 @@ const TAB_ADVANCED   = 10
     _test_tree_selected::Int = 1           # selected row in flat view
     _test_tree_synced::Int = 0             # raw_output length when tree was last built
     test_session_picker_open::Bool = false
-    test_session_picker_items::Vector{@NamedTuple{label::String, project_path::String}} =
-        @NamedTuple{label::String, project_path::String}[]
+    test_session_picker_items::Vector{@NamedTuple{label::String, project_path::String, profile::String}} =
+        @NamedTuple{label::String, project_path::String, profile::String}[]
     test_session_picker_selected::Int = 1
     test_status_msg::String = ""           # shown in the empty-runs pane on error
 

@@ -115,7 +115,7 @@ For full details — key reference, model options, collection management — see
 
 The Tests tab is primarily a display surface for test runs triggered by the AI agent via the `run_tests` tool. When the agent runs your tests, results stream in here in real time — you can watch progress, see which testsets pass or fail, and read failure details without leaving the TUI.
 
-You can also trigger a run manually with `r`. If multiple gate sessions with a `test/runtests.jl` are connected, a picker dialog appears so you can choose which project to test.
+You can also trigger a run manually with `r`. If more than one gate session with a `test/runtests.jl` is connected, or the project defines [test profiles](@ref test-profiles), a picker lists each session's default run and each of its profiles. `R` runs the selected run again with the same pattern, profile and coverage. A run under a profile shows the profile's name after the project.
 
 ![Tests tab](./assets/kaimon_tests.gif)
 
@@ -127,7 +127,8 @@ Select a failed test with `↑`/`↓` and press `Space` to expand it. The right 
 
 | Key | Action |
 |---|---|
-| `r` | Run tests (opens session picker if needed) |
+| `r` | Run tests (opens the session and profile picker if needed) |
+| `R` | Run the selected run again |
 | `o` | Toggle tree / raw output view |
 | `F` | Toggle follow mode (auto-select newest run) |
 | `x` | Cancel a running test |

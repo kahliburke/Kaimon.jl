@@ -73,6 +73,17 @@ using Kaimon.Database
         @test occursin("defines none", Kaimon.resolve_test_profile(bare, "gpu"))
     end
 
+    @testset "the Tests tab offers each session's profiles" begin
+        dir = _profile_project(toml)
+        bare = _profile_project()
+        conns = [(name = "a", display_name = "Alpha", project_path = dir),
+                 (name = "b", display_name = "", project_path = bare)]
+        items = Kaimon._test_run_choices(conns)
+        @test [i.label for i in items] == ["Alpha", "Alpha · gpu", "Alpha · quick", "b"]
+        @test [i.profile for i in items] == ["", "gpu", "quick", ""]
+        @test all(i -> i.project_path == dir, items[1:3])
+    end
+
     @testset "a profile's environment and flags" begin
         gpu = Kaimon.resolve_test_profile(_profile_project(toml), "gpu")
         env = Dict("HSA_OVERRIDE_GFX_VERSION" => "10.3.0", "DROP_ALWAYS" => "x",
