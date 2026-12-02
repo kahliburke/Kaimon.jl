@@ -875,12 +875,14 @@ function execute_via_gate_streaming(
     if response === nothing
         # Eval still running — promote to background job
         promoted_at = time()
+        job_started = promoted_at       # when the eval began; the record's time when there is one
         if mgr !== nothing
             lock(mgr.eval_history_lock) do
                 for r in mgr.eval_history
                     if r.eval_id == eval_id
                         r.status = :promoted
                         r.promoted = true
+                        job_started = r.started_at
                         break
                     end
                 end
@@ -939,7 +941,7 @@ function execute_via_gate_streaming(
                         "$(icon) Job $eval_id $status after $(elapsed)s";
                         # A requested stop is not a failure; the kind carries it.
                         success = status != :failed)
-                    notify_eval_finished(caller, eval_id, status, dname, elapsed, preview;
+                    notify_eval_finished(caller, eval_id, status, dname, time() - job_started, preview;
                                          session_key = short_key(conn))
                 end
             catch e
@@ -955,7 +957,7 @@ function execute_via_gate_streaming(
                     "$(status == :cancelled ? "⊘" : "✗") Job $eval_id $(status): $(first(err_msg, 80))";
                     success = status != :failed)
                 notify_eval_finished(caller, eval_id, status, dname,
-                                     time() - promoted_at, err_msg; session_key = short_key(conn))
+                                     time() - job_started, err_msg; session_key = short_key(conn))
             end
         end
 
