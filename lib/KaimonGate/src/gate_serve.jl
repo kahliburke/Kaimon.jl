@@ -1074,12 +1074,14 @@ caller_gets_notices() = get(task_local_storage(), :gate_caller_notices, false) =
 Send a short notice to the agent session `caller` (a [`current_caller`](@ref) value), for
 example that a background job a tool handed back as a job id has finished. Kaimon passes it to
 the session's job-notice bridge when it has one and drops it otherwise, so a tool can call this
-unconditionally. `meta` becomes the notice's attributes: give `kind` (the tool), `id` (the job)
+unconditionally, including with a `nothing` caller (a call that did not come from an agent).
+`meta` becomes the notice's attributes: give `kind` (the tool), `id` (the job)
 and `status`.
 
 Capture the caller inside the tool handler, before spawning the work: task-local storage is
 not inherited by spawned tasks, so `current_caller()` is `nothing` there.
 """
+notify_caller(::Nothing, content::AbstractString; meta...) = nothing
 function notify_caller(caller::AbstractString, content::AbstractString; meta...)
     isempty(caller) && return nothing
     _publish_stream("caller_notice", (caller = String(caller), content = String(content),

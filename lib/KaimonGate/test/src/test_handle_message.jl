@@ -141,6 +141,23 @@ end
     end
 end
 
+@testset ":tool_call threads the notices flag → caller_gets_notices()" begin
+    tool = KaimonGate.GateTool("told", (x::String) -> "$x:$(KaimonGate.caller_gets_notices())")
+    with_gate_state(tools=[tool]) do
+        call(; extra...) = KaimonGate.handle_message((type=:tool_call, name="told",
+            arguments=Dict{String,Any}("x" => "a"), caller="s1", extra...))
+        @test call(notices=true).value == "a:true"
+        @test call(notices=false).value == "a:false"
+        @test call().value == "a:false"            # a client that sends no flag
+    end
+    @test KaimonGate.caller_gets_notices() == false
+end
+
+@testset "notify_caller without a caller is a no-op" begin
+    @test KaimonGate.notify_caller(nothing, "done"; kind = "t", id = "1") === nothing
+    @test KaimonGate.notify_caller("", "done") === nothing
+end
+
 # ── TCP auth: IPC mode skips auth ─────────────────────────────────────────────
 # Adapted from Kaimon gate_async_tests "IPC mode skips auth"
 
