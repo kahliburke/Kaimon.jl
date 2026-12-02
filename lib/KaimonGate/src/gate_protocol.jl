@@ -551,7 +551,7 @@ function handle_message(request::NamedTuple)
             result = task_local_storage(:gate_caller, caller) do
                 task_local_storage(:gate_agent_id, agent_id) do
                     task_local_storage(:gate_caller_notices, notices) do
-                        _dispatch_tool_call(tool.handler, tool_args)
+                        _call_tool(tool, tool_args)
                     end
                 end
             end
@@ -596,7 +596,7 @@ function handle_message(request::NamedTuple)
 
                 _t0 = time()
                 result = try
-                    r = _dispatch_tool_call(tool.handler, tool_args; tool_name = tool.name)
+                    r = _call_tool(tool, tool_args)
                     _notify_tool_observers(tool.name, tool_args, true, r, time() - _t0)
                     r
                 catch e

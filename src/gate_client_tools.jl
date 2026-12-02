@@ -69,9 +69,12 @@ end
 """
     _reflect_to_schema(tool_meta::Dict) -> Dict{String,Any}
 
-Convert reflected tool metadata into an MCP-compliant `inputSchema` Dict.
+Convert reflected tool metadata into an MCP-compliant `inputSchema` Dict. A tool that declares its
+schema (`GateTool(…; schema)`) sends it as `input_schema`, which is used as it is.
 """
 function _reflect_to_schema(tool_meta::Dict)::Dict{String,Any}
+    declared = get(tool_meta, "input_schema", nothing)
+    declared isa AbstractDict && return Dict{String,Any}(string(k) => v for (k, v) in declared)
     properties = Dict{String,Any}()
     required = String[]
 

@@ -144,3 +144,49 @@ end
     end
 
 end
+
+@testset "a tool with a declared schema" begin
+    schema = Dict("type" => "object",
+                  "properties" => Dict("project" => Dict("type" => "string"),
+                                       "n" => Dict("type" => "integer"),
+                                       "mode" => Dict("type" => "string", "enum" => ["a", "b"])),
+                  "required" => ["project"])
+    seen = Ref{Any}(nothing)
+    tool = KG.GateTool("proxy", args -> (seen[] = args; "ok"); schema, description = "Forwards a call.")
+
+    @testset "its schema is sent as declared, with arguments for an older server" begin
+        meta = KG._reflect_tool(tool)
+        @test meta["description"] == "Forwards a call."
+        @test meta["input_schema"] == KG._string_keys(schema)
+        args = Dict(a["name"] => a for a in meta["arguments"])
+        @test args["project"]["required"] && !args["n"]["required"]
+        @test args["n"]["type_meta"]["kind"] == "integer"
+        @test args["mode"]["type_meta"]["enum_values"] == ["a", "b"]
+        @test Kaimon._reflect_to_schema(meta) == KG._string_keys(schema)
+    end
+
+    @testset "its handler gets the arguments as they come" begin
+        with_running_gate([tool]) do
+            r = KG.handle_message((type = :tool_call, name = "proxy",
+                                   arguments = Dict{String,Any}("project" => "P", "extra" => 1)))
+            @test r.type == :result && r.value == "ok"
+        end
+        @test seen[] == Dict{String,Any}("project" => "P", "extra" => 1)
+    end
+
+    @testset "one handler under two schemas reflects each" begin
+        other = KG.GateTool("proxy2", tool.handler; schema = Dict("type" => "object", "properties" => Dict()))
+        @test isempty(KG._reflect_tool(other)["arguments"])
+        @test length(KG._reflect_tool(tool)["arguments"]) == 3
+    end
+
+    @test_throws ArgumentError KG.GateTool("bad", identity; schema = Dict("properties" => [1]))
+end
+
+@testset "remove_tools! drops tools by name" begin
+    with_running_gate([KG.GateTool("host_a", () -> "a"), KG.GateTool("nb_x", () -> "x"),
+                       KG.GateTool("nb_y", () -> "y")]) do
+        @test KG.remove_tools!(["nb_x", "nb_y", "absent"]) == 2
+        @test toolnames() == ["host_a"]
+    end
+end

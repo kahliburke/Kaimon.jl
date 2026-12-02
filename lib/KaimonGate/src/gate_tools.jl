@@ -22,6 +22,11 @@ per call. Must be positive when given: "undeclared" is `nothing`, not `0`.
 A tool whose work can outrun any sensible budget wants a background job, not a bigger number —
 report progress (which refreshes the deadline) or hand back a job id and let the caller poll.
 
+`schema` (a JSON schema for the tool's input, an object with `properties`) declares the parameters
+instead of the handler's signature, for a handler that forwards its arguments elsewhere and has no
+signature to reflect on. The handler is then called with the arguments as they come, one
+`Dict{String,Any}`, and `description` is the tool's description.
+
 # Example
 ```julia
 function send_key(key::String, modifier::Symbol=:none)
@@ -29,22 +34,64 @@ function send_key(key::String, modifier::Symbol=:none)
 end
 
 KaimonGate.serve(tools=[GateTool("send_key", send_key)])
+
+GateTool("lookup", args -> forward("lookup", args);
+         description = "Look a name up.",
+         schema = Dict("type" => "object", "properties" => Dict("name" => Dict("type" => "string")),
+                       "required" => ["name"]))
 ```
 """
 struct GateTool
     name::String
     handler::Function
     timeout_ms::Union{Nothing,Int}
+    schema::Union{Nothing,Dict{String,Any}}
+    description::String
 end
+GateTool(name::String, handler::Function, timeout_ms::Union{Nothing,Int}) =
+    GateTool(name, handler, timeout_ms, nothing, "")
 function GateTool(name::AbstractString, handler::Function;
-                  timeout_ms::Union{Nothing,Integer} = nothing)
+                  timeout_ms::Union{Nothing,Integer} = nothing,
+                  schema::Union{Nothing,AbstractDict} = nothing,
+                  description::AbstractString = "")
     if timeout_ms !== nothing && timeout_ms <= 0
         throw(ArgumentError("GateTool(\"$name\"): timeout_ms must be positive " *
                             "(got $timeout_ms); use `nothing` to leave it undeclared"))
     end
+    if schema !== nothing && !(get(schema, "properties", Dict()) isa AbstractDict)
+        throw(ArgumentError("GateTool(\"$name\"): a schema's `properties` must be an object"))
+    end
     return GateTool(String(name), handler,
-                    timeout_ms === nothing ? nothing : Int(timeout_ms))
+                    timeout_ms === nothing ? nothing : Int(timeout_ms),
+                    schema === nothing ? nothing : _string_keys(schema), String(description))
 end
+
+_string_keys(d::AbstractDict) = Dict{String,Any}(string(k) => _string_keys(v) for (k, v) in d)
+_string_keys(v::AbstractVector) = Any[_string_keys(x) for x in v]
+_string_keys(x) = x
+
+"""
+    remove_tools!(names) -> Int
+
+Stop offering the session tools named in `names`; how many were removed. The server hears of it on
+its next ping and drops them from its tool list.
+"""
+function remove_tools!(names)
+    drop = Set(String.(collect(names)))
+    tools = _session_tools()
+    kept = filter(t -> !(t.name in drop), tools)
+    _session_tools!(kept)
+    return length(tools) - length(kept)
+end
+
+"""
+    _call_tool(tool, args)
+
+Run `tool` on the call's arguments: as they come for a tool with a declared schema, otherwise
+fitted to its handler's signature (`_dispatch_tool_call`).
+"""
+_call_tool(tool::GateTool, args::Dict{String,Any}) =
+    tool.schema === nothing ? _dispatch_tool_call(tool.handler, args; tool_name = tool.name) : tool.handler(args)
 
 
 # ── Tool-call observers ───────────────────────────────────────────────────────
@@ -539,6 +586,8 @@ of what an idle gate does. The key covers both inputs: a re-registered tool is a
 object, and an edited file has a different stamp.
 """
 function _reflect_tool(tool::GateTool)
+    # A declared schema is the answer as it stands; one handler may be registered under several.
+    tool.schema === nothing || return _declared_tool_meta(tool)
     key = _reflect_key(tool)
     if key !== nothing
         hit = lock(_SRC_LOCK) do; get(_REFLECT_CACHE, key, nothing); end
@@ -665,6 +714,32 @@ function _reflect_tool_uncached(tool::GateTool)
             "description" => description,
             "arguments" => args_meta,
         ), tool)
+end
+
+# A tool with a declared schema: the schema itself (`input_schema`, which the server uses as it is),
+# and the same parameters as reflected arguments for a server that reads only those.
+function _declared_tool_meta(tool::GateTool)
+    schema = tool.schema
+    required = Set(String.(get(schema, "required", String[])))
+    args = Dict{String,Any}[]
+    for (name, prop) in get(schema, "properties", Dict{String,Any}())
+        push!(args, Dict{String,Any}("name" => name, "type_meta" => _schema_type_meta(prop),
+                                     "required" => name in required, "is_kwarg" => !(name in required)))
+    end
+    sort!(args; by = a -> (!a["required"], a["name"]))
+    return _with_declared_timeout(
+        Dict{String,Any}("name" => tool.name, "description" => tool.description,
+                         "arguments" => args, "input_schema" => schema), tool)
+end
+
+function _schema_type_meta(prop)
+    prop isa AbstractDict || return Dict{String,Any}("kind" => "any", "julia_type" => "Any")
+    haskey(prop, "enum") && return Dict{String,Any}("kind" => "enum", "enum_values" => string.(prop["enum"]),
+                                                    "description" => string(get(prop, "description", "")))
+    t = get(prop, "type", "")
+    t in ("string", "integer", "number", "boolean") && return Dict{String,Any}("kind" => t)
+    t == "array" && return Dict{String,Any}("kind" => "array", "element_type" => _schema_type_meta(get(prop, "items", nothing)))
+    return Dict{String,Any}("kind" => "any", "julia_type" => "Any")
 end
 
 # Attach the tool's declared silence budget, and ONLY when it has one. An undeclared tool
