@@ -102,6 +102,11 @@ after cancel_eval has been called, until its code actually stops.""",
             push!(parts, record.result_preview)
         end
 
+        # A running job the caller started tells it when it ends.
+        if display_status == :running && job_notices_enabled(_current_mcp_caller())
+            push!(parts, "If you started this job, a kaimon-jobs notice will tell you when it finishes; no need to poll.")
+        end
+
         join(parts, "\n")
     end
 )

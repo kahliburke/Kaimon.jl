@@ -1060,6 +1060,15 @@ Kaimon already streams).
 current_agent_id() = let v = get(task_local_storage(), :gate_agent_id, ""); isempty(v) ? nothing : v end
 
 """
+    caller_gets_notices() -> Bool
+
+Whether the agent that invoked the running `GateTool` handler receives [`notify_caller`](@ref)
+notices. A tool that hands back a job id can then tell that agent it will hear when the job
+ends instead of asking it to poll. `false` outside a tool dispatch.
+"""
+caller_gets_notices() = get(task_local_storage(), :gate_caller_notices, false) === true
+
+"""
     notify_caller(caller, content; meta...) -> Nothing
 
 Send a short notice to the agent session `caller` (a [`current_caller`](@ref) value), for

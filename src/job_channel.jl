@@ -251,8 +251,11 @@ end
 Hand a finished-job notice to the Claude Code session behind MCP session `caller`, through
 its channel bridge. `meta` values become attributes of the `<channel>` tag, so its keys must
 be identifiers. Returns whether an event was written; a caller with no bridge is not an error.
+A written notice is listed in the TUI's Activity tab under `session_key`, the gate session the
+job ran on ("" for Kaimon itself).
 """
-function notify_job_channel(caller::AbstractString, content::AbstractString; meta...)
+function notify_job_channel(caller::AbstractString, content::AbstractString;
+                            session_key::AbstractString = "", meta...)
     isempty(caller) && return false
     pid = session_client_pid(caller)
     pid === nothing && return false
@@ -268,12 +271,47 @@ function notify_job_channel(caller::AbstractString, content::AbstractString; met
     try
         write(tmp, JSON.json(event))
         mv(tmp, joinpath(dir, name); force = true)
+        _record_notice(pid, content, event["meta"], session_key)
         return true
     catch e
         @debug "Writing a job-channel event failed" dir exception = e
         rm(tmp; force = true)
         return false
     end
+end
+
+"""
+    job_notices_enabled(caller) -> Bool
+
+Whether MCP session `caller` has a job-notice bridge, so a job it starts tells it when it
+finishes and it need not poll.
+"""
+function job_notices_enabled(caller::AbstractString)
+    isempty(caller) && return false
+    pid = session_client_pid(caller)
+    return pid !== nothing && job_channel_dir(pid) !== nothing
+end
+
+"""What to tell an agent about collecting a job it just started: a session with a notice
+bridge is told it will hear when the job ends, so it doesn't poll. "" otherwise."""
+job_notice_hint(caller::AbstractString) =
+    job_notices_enabled(caller) ?
+    "You'll get a kaimon-jobs notice when it finishes, so there is no need to poll; collect it then." : ""
+
+# Job statuses a notice reports for a job that did not succeed.
+const _UNSUCCESSFUL_JOB_STATUSES = ("error", "errored", "failed", "cancelled", "timeout")
+
+"""List a delivered notice in the Activity tab, marked with the job's outcome."""
+function _record_notice(pid::Integer, content::AbstractString, meta::AbstractDict, session_key)
+    args = merge(Dict{String,Any}(meta), Dict{String,Any}("to" => "client pid $pid"))
+    ok = !(lowercase(get(meta, "status", "")) in _UNSUCCESSFUL_JOB_STATUSES)
+    try
+        _push_tool_result!(ToolCallResult(now(), "notice", JSON.json(args), String(content), "",
+                                          ok, String(session_key)))
+    catch e
+        @debug "Listing a job notice failed" exception = e
+    end
+    return nothing
 end
 
 """Shorten `s` to `n` characters on one line, for a notice."""
@@ -285,7 +323,8 @@ end
 """Tell the caller that promoted `ex` job `eval_id` ended. Never throws: it runs inside the
 task that records the job's outcome."""
 function notify_eval_finished(caller::AbstractString, eval_id::AbstractString, status::Symbol,
-                              session_name::AbstractString, elapsed::Real, preview::AbstractString)
+                              session_name::AbstractString, elapsed::Real, preview::AbstractString;
+                              session_key::AbstractString = "")
     isempty(caller) && return false
     try
         body = "Background ex job $eval_id on $session_name $status after $(round(elapsed; digits = 1))s."
@@ -295,7 +334,7 @@ function notify_eval_finished(caller::AbstractString, eval_id::AbstractString, s
         end
         body *= " Full output: check_eval(eval_id=\"$eval_id\")."
         return notify_job_channel(caller, body; kind = "ex", id = eval_id, status = status,
-                                  session = session_name)
+                                  session = session_name, session_key = session_key)
     catch e
         @debug "Eval notice failed" eval_id exception = e
         return false

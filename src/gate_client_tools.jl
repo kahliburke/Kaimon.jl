@@ -191,6 +191,7 @@ function _call_session_tool(conn::REPLConnection, tool_name::String, args::Dict;
         arguments = Dict{String,Any}(string(k) => v for (k, v) in args),
         caller = caller_id,
         agent_id = agent_id,
+        notices = job_notices_enabled(caller_id),
     )
     caller_timeout = timeout_ms === nothing ? 30.0 : max(30.0, timeout_ms / 1000.0)
     result = _req_send_recv(conn, request; caller_timeout = caller_timeout)
@@ -257,6 +258,7 @@ function _call_session_tool_async(
         request_id = request_id,
         caller = caller_id,
         agent_id = agent_id,
+        notices = job_notices_enabled(caller_id),
     )
     hs_result = _req_send_recv(conn, request; caller_timeout = 10.0)
 

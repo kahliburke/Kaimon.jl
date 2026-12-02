@@ -227,7 +227,7 @@ one session is connected, that session's project is used.""",
         if background_upfront
             notify_when_test_run_done!(run, _current_mcp_caller())
             return _backgrounded_message(run, estimate, pattern_ignored, pattern;
-                                         upfront = true)
+                                         upfront = true, caller = _current_mcp_caller())
         end
 
         # Foreground: stream progress while we wait, and hand back a handle rather than
@@ -248,7 +248,7 @@ one session is connected, that session's project is used.""",
             if time() > promote_at
                 notify_when_test_run_done!(run, _current_mcp_caller())
                 return _backgrounded_message(run, estimate, pattern_ignored, pattern;
-                                             upfront = false)
+                                             upfront = false, caller = _current_mcp_caller())
             end
         end
 
@@ -309,13 +309,15 @@ function _backgrounded_message(
     pattern_ignored::Bool,
     pattern::String;
     upfront::Bool,
+    caller::AbstractString = "",
 )
     scope = isempty(pattern) ? "full suite" : "\"$pattern\""
     when = upfront ? "" : " after $(format_duration(test_promote_after()))"
     eta = estimate === nothing ? "no estimate yet" : "~$(format_duration(estimate))"
     warning = pattern_ignored ? "\n⚠️  pattern \"$pattern\" NOT applied — whole suite running." : ""
+    hint = job_notice_hint(caller)
     return "🧪 Backgrounded as run $(run.id)$when — $scope, $eta. " *
-           "check_tests(run_id=$(run.id)) to collect.$warning"
+           "check_tests(run_id=$(run.id)) to collect." * (isempty(hint) ? "" : " " * hint) * warning
 end
 
 check_tests_tool = @mcp_tool(
@@ -391,8 +393,11 @@ have returned, failures included. No arguments lists runs still in flight.""",
             else
                 "~$(format_duration(est - elapsed)) remaining of ~$(format_duration(est))"
             end
+            notified = lock(() -> get(_TEST_RUN_CALLERS, run.id, ""), _TEST_RUN_CALLERS_LOCK)
+            told = !isempty(notified) && notified == _current_mcp_caller() && job_notices_enabled(notified)
             return "Run $run_id still going — $(format_duration(elapsed)) elapsed, $eta. " *
-                   "$(length(run.results)) testsets done, $p passed, $f failed."
+                   "$(length(run.results)) testsets done, $p passed, $f failed." *
+                   (told ? " You'll get a kaimon-jobs notice when it finishes; no need to poll." : "")
         end
 
         # Finished: same output run_tests produces, so the agent handles one shape.

@@ -545,11 +545,14 @@ function handle_message(request::NamedTuple)
         # that task. Scoping clears it on return. current_caller() reads :gate_caller.
         caller = string(get(request, :caller, ""))
         agent_id = string(get(request, :agent_id, ""))
+        notices = get(request, :notices, false) === true
         _t0 = time()
         try
             result = task_local_storage(:gate_caller, caller) do
                 task_local_storage(:gate_agent_id, agent_id) do
-                    _dispatch_tool_call(tool.handler, tool_args)
+                    task_local_storage(:gate_caller_notices, notices) do
+                        _dispatch_tool_call(tool.handler, tool_args)
+                    end
                 end
             end
             _notify_tool_observers(tool.name, tool_args, true, result, time() - _t0)
@@ -578,6 +581,7 @@ function handle_message(request::NamedTuple)
         # task per call, so the bare 2-arg setter below is already naturally scoped.
         caller = string(get(request, :caller, ""))
         agent_id = string(get(request, :agent_id, ""))
+        notices = get(request, :notices, false) === true
 
         # Run tool handler on a default-pool thread so the interactive message
         # loop stays responsive to pings during CPU-intensive tool calls.
@@ -588,6 +592,7 @@ function handle_message(request::NamedTuple)
                 task_local_storage(:gate_progress, true)
                 task_local_storage(:gate_caller, caller)
                 task_local_storage(:gate_agent_id, agent_id)
+                task_local_storage(:gate_caller_notices, notices)
 
                 _t0 = time()
                 result = try

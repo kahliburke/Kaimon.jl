@@ -190,6 +190,34 @@ using JSON
                                                         meta = Dict{String,String}()))
         end
 
+        @testset "a session with a bridge is told not to poll" begin
+            sid = "job-channel-test-session"
+            @test Kaimon.job_notices_enabled(sid)
+            @test occursin("no need to poll", Kaimon.job_notice_hint(sid))
+            @test !Kaimon.job_notices_enabled("unknown-session")
+            @test Kaimon.job_notice_hint("unknown-session") == ""
+            run = Kaimon.TestRun(; id = 55, project_path = "/tmp/P")
+            @test occursin("no need to poll",
+                           Kaimon._backgrounded_message(run, nothing, false, ""; upfront = true, caller = sid))
+            @test !occursin("no need to poll",
+                            Kaimon._backgrounded_message(run, nothing, false, ""; upfront = true))
+        end
+
+        @testset "a delivered notice is listed in the Activity tab" begin
+            sid = "job-channel-test-session"
+            lock(() -> empty!(Kaimon._TUI_TOOL_RESULTS_BUFFER), Kaimon._TUI_TOOL_RESULTS_LOCK)
+            @test Kaimon.notify_eval_finished(sid, "beef0002", :failed, "P", 2.0, "oops";
+                                              session_key = "abcd1234")
+            readline_within(proc, 30.0)
+            rows = Kaimon.ToolCallResult[]
+            @test Kaimon._drain_tool_results!(rows) == 0          # not counted as a tool call
+            @test length(rows) == 1
+            r = rows[1]
+            @test r.tool_name == "notice" && r.session_key == "abcd1234" && !r.success
+            @test occursin("beef0002", r.result_text)
+            @test occursin("client pid $fake_client", r.args_json)
+        end
+
         @testset "no bridge, no event" begin
             @test !Kaimon.notify_eval_finished("", "x", :completed, "P", 1.0, "")
             @test !Kaimon.notify_eval_finished("unknown-session", "x", :completed, "P", 1.0, "")

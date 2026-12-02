@@ -537,6 +537,8 @@ function view_activity(m::KaimonModel, area::Rect, buf::Buffer)
         push!(col_durations, r.duration_str)
         preview = if r.tool_name == "ex"
             _ex_preview(r)
+        elseif r.tool_name == "notice"
+            _truncate(_notice_excerpt(r.result_text), 60)
         else
             _tool_preview(r)
         end

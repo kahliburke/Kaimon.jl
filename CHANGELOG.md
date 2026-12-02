@@ -7,12 +7,15 @@ Release notes for Kaimon and KaimonGate (`lib/KaimonGate`), newest first. Each e
 **New:**
 - **Background-job notices for Claude Code.** When an `ex` promoted to a background job or a backgrounded `run_tests` run finishes, Kaimon tells the Claude Code session that started it, so the agent no longer has to poll `check_eval` or `check_tests`. A small MCP server that Claude Code launches (`bin/kaimon_channel.jl`, which loads no packages) delivers the notice on the session's messaging socket, or as a channel event with `KAIMON_CHANNEL_DELIVERY=channel`. `kaimon --channel-config` prints its `.mcp.json` entry. Kaimon matches a job to its session by the local client process on the other end of the MCP connection, so it works for clients on the same machine.
 - Session and extension tools that hand back a job id can send the same notice when the job ends, with `KaimonGate.notify_caller`. KaimonSlate's `eval`, `run`, `add_cell` and `edit_cell` jobs do.
+- A session that gets job notices is told so when it starts a background job and when it checks one, instead of being asked to poll. Sessions without a notice bridge see the polling advice as before.
+- The TUI's Activity tab lists each delivered job notice as a `notice` row, marked with the job's outcome, with its text and the client it went to.
 - A managed Qdrant or llama.cpp server whose process is alive is treated as running even while it is loading or busy: the server, extensions and agent sessions no longer each start their own, and a lock shared between them lets only one start a replacement.
 
 ## KaimonGate (unreleased)
 
 **New:**
 - `notify_caller(caller, content; meta...)` sends a short notice to the agent session that called a tool, such as that a job it handed back as a job id has finished. Kaimon passes it to the session's job-notice bridge.
+- `caller_gets_notices()` says whether the calling agent receives those notices, so a tool can tell it there is no need to poll.
 
 ## Kaimon 2.16.0 (2026-11-30)
 

@@ -939,7 +939,8 @@ function execute_via_gate_streaming(
                         "$(icon) Job $eval_id $status after $(elapsed)s";
                         # A requested stop is not a failure; the kind carries it.
                         success = status != :failed)
-                    notify_eval_finished(caller, eval_id, status, dname, elapsed, preview)
+                    notify_eval_finished(caller, eval_id, status, dname, elapsed, preview;
+                                         session_key = short_key(conn))
                 end
             catch e
                 err_msg = sprint(showerror, e)
@@ -954,7 +955,7 @@ function execute_via_gate_streaming(
                     "$(status == :cancelled ? "⊘" : "✗") Job $eval_id $(status): $(first(err_msg, 80))";
                     success = status != :failed)
                 notify_eval_finished(caller, eval_id, status, dname,
-                                     time() - promoted_at, err_msg)
+                                     time() - promoted_at, err_msg; session_key = short_key(conn))
             end
         end
 
@@ -970,7 +971,8 @@ function execute_via_gate_streaming(
                "Session: $(isempty(conn.display_name) ? conn.name : conn.display_name)\n" *
                "Code: $(first(code, 80))$(length(code) > 80 ? "..." : "")\n\n" *
                "Use `check_eval(eval_id=\"$eval_id\")` to check status and retrieve the result.\n" *
-               "Wait at least 30s before checking. Do NOT poll rapidly.\n" *
+               (job_notices_enabled(caller) ? job_notice_hint(caller) :
+                "Wait at least 30s before checking. Do NOT poll rapidly.") * "\n" *
                "Use `cancel_eval(eval_id=\"$eval_id\")` to cancel if needed."
     end
 

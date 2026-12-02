@@ -127,7 +127,8 @@ function _forward_caller_notice(conn, data)
     dname = isempty(conn.display_name) ? conn.name : conn.display_name
     attrs = Dict{Symbol,String}(Symbol(k) => _notice_excerpt(string(v), 80) for (k, v) in meta)
     attrs[:session] = dname
-    return notify_job_channel(caller, _notice_excerpt(content, 1000); attrs...)
+    skey = conn isa REPLConnection ? short_key(conn) : ""
+    return notify_job_channel(caller, _notice_excerpt(content, 1000); session_key = skey, attrs...)
 end
 
 """Route one decoded stream frame from `conn`: per-request inboxes, debug state, job stash
