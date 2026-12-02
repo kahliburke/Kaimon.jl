@@ -2,11 +2,13 @@
 
 Release notes for Kaimon and KaimonGate (`lib/KaimonGate`), newest first. Each entry is also published on the GitHub release for its tag.
 
-## Kaimon (unreleased)
+## Kaimon 2.17.0
+
+[Diff since v2.16.0](https://github.com/kahliburke/Kaimon.jl/compare/v2.16.0...v2.17.0)
 
 **New:**
 - **Background-job notices for Claude Code.** When an `ex` promoted to a background job or a backgrounded `run_tests` run finishes, Kaimon tells the Claude Code session that started it, so the agent no longer has to poll `check_eval` or `check_tests`. A small MCP server that Claude Code launches (`bin/kaimon_channel.jl`, which loads no packages) delivers the notice on the session's messaging socket, or as a channel event with `KAIMON_CHANNEL_DELIVERY=channel`. `kaimon --channel-config` prints its `.mcp.json` entry. Kaimon matches a job to its session by the local client process on the other end of the MCP connection, so it works for clients on the same machine.
-- Session and extension tools that hand back a job id can send the same notice when the job ends, with `KaimonGate.notify_caller`. KaimonSlate's `eval`, `run`, `add_cell` and `edit_cell` jobs do.
+- Session and extension tools that hand back a job id can send the same notice when the job ends, with `KaimonGate.notify_caller` (KaimonGate 1.10 in the session).
 - A session that gets job notices is told so when it starts a background job and when it checks one, instead of being asked to poll. Sessions without a notice bridge see the polling advice as before.
 - The TUI's Activity tab lists each delivered job notice as a `notice` row, marked with the job's outcome, with its text and the client it went to.
 - **Test profiles** ([#119](https://github.com/kahliburke/Kaimon.jl/issues/119)). A project's `kaimon.toml` can declare `[test]` defaults and named `[test.profiles.<name>]` tables setting environment variables (or removing them), threads, Julia flags and `runtests.jl` ARGS, selected with `run_tests(profile=...)`. The profile is part of a run's identity and duration history, and each run gets `KAIMON_TEST_RUN_ID` and `KAIMON_TEST_PROFILE`. The TUI's Tests tab offers each profile when starting a run, shows a run's profile, and reruns the selected run with `R`.
@@ -15,8 +17,11 @@ Release notes for Kaimon and KaimonGate (`lib/KaimonGate`), newest first. Each e
 
 **Fixes:**
 - `run_tests` with a `project_path` that is not in the allowed projects list and has no connected session asks the user first, as `start_session` does.
+- The `embed` tool raises an error when the embedding backend returns no vector, and `qdrant_upsert_points` skips points without a vector and names them in its reply.
 
-## KaimonGate (unreleased)
+## KaimonGate 1.10.0
+
+[Diff since KaimonGate-v1.9.0](https://github.com/kahliburke/Kaimon.jl/compare/KaimonGate-v1.9.0...KaimonGate-v1.10.0)
 
 **New:**
 - `notify_caller(caller, content; meta...)` sends a short notice to the agent session that called a tool, such as that a job it handed back as a job id has finished. Kaimon passes it to the session's job-notice bridge.
