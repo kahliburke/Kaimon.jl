@@ -261,7 +261,9 @@ using JSON
                 @test auth == Dict("type" => "auth", "token" => "tok123")
                 @test msg["type"] == "user" && msg["priority"] == "next"
                 text = msg["message"]["content"]
-                @test startswith(text, "[kaimon-jobs ")
+                @test startswith(text, "<cross-session-message from-name=\"kaimon-jobs\" from-plugin=\"kaimon\">\n[kaimon-jobs ")
+                @test endswith(text, "\n</cross-session-message>")
+                @test msg["from_plugin"] == "kaimon"
                 @test occursin("id=\"feed0001\"", text) && occursin("status=\"failed\"", text)
                 @test occursin("check_eval(eval_id=\"feed0001\")", text)
                 close(conn)

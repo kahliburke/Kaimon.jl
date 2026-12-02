@@ -315,7 +315,7 @@ function _record_notice(pid::Integer, content::AbstractString, meta::AbstractDic
 end
 
 """Shorten `s` to `n` characters on one line, for a notice."""
-function _notice_excerpt(s::AbstractString, n::Integer = 300)
+function _notice_excerpt(s::AbstractString, n::Integer = 160)
     t = strip(replace(s, r"\s*\n\s*" => " ⏎ "))
     return length(t) <= n ? String(t) : first(t, n) * "…"
 end

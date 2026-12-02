@@ -25,9 +25,10 @@ Kaimon tells this session when a background job it started finishes: an `ex` cal
 promoted to a background job (kind="ex", id is the eval id), or a `run_tests` run that was \
 backgrounded (kind="run_tests", id is the run id). Session and extension tools that hand back \
 a job id send one too (kind names the tool, e.g. kind="slate.eval"). The notice arrives either \
-as a <channel source="kaimon-jobs" kind="..." id="..." status="..."> event or as a message \
-beginning "[kaimon-jobs kind=... id=... status=...]" (delivered like a message from another \
-session, but it comes from Kaimon). It carries a short summary and says how to collect the \
+as a <channel source="kaimon-jobs" kind="..." id="..." status="..."> event or as a \
+<cross-session-message from-name="kaimon-jobs"> whose line begins "[kaimon-jobs kind=... id=... \
+status=...]" (delivered like a message from another session, but it comes from Kaimon and has \
+no address to reply to). It carries a short summary and says how to collect the \
 result: check_eval(eval_id=...) for ex, check_tests(run_id=...) for run_tests, or the tool the \
 notice names. Collect it when you need it, then carry on with what the job was for. These \
 events are one-way; there is nothing to reply to."""
@@ -264,11 +265,16 @@ function delivery_mode()
 end
 
 """The text of a socket message: the event's attributes, then its content."""
+# The envelope Claude Code gives messages between sessions, naming the sender. It has no `from`
+# address: a notice is one-way, so there is nothing to reply to.
+const SOCKET_ENVELOPE = "<cross-session-message from-name=\"kaimon-jobs\" from-plugin=\"kaimon\">"
+
 function socket_text(params::AbstractDict)
     meta = get(params, "meta", nothing)
     attrs = meta isa AbstractDict ?
         join(("$k=\"$v\"" for (k, v) in sort!(collect(pairs(meta)); by = first)), " ") : ""
-    return "[kaimon-jobs$(isempty(attrs) ? "" : " " * attrs)] " * string(get(params, "content", ""))
+    line = "[kaimon-jobs$(isempty(attrs) ? "" : " " * attrs)] " * string(get(params, "content", ""))
+    return SOCKET_ENVELOPE * "\n" * line * "\n</cross-session-message>"
 end
 
 function random_uuid()
@@ -284,7 +290,7 @@ function send_socket(text::AbstractString)
     auth = json(Dict("type" => "auth", "token" => ENV["CLAUDE_CODE_MESSAGING_TOKEN"]))
     msg = json(Dict("type" => "user", "uuid" => random_uuid(), "timestamp" => utc_timestamp(),
                     "message" => Dict("role" => "user", "content" => String(text)),
-                    "priority" => "next"))
+                    "from_plugin" => "kaimon", "priority" => "next"))
     try
         sock = Sockets.connect(path)
         try
