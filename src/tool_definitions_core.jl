@@ -705,10 +705,6 @@ a remote (or local) machine. The PUB stream endpoint is resolved from the gate's
     end
 )
 
-"""Ask the user, via MCP elicitation, whether to allow starting a Julia session
-for `path`. Returns one of `:once`, `:always`, `:denied`, or `:unsupported`
-(client didn't advertise elicitation / no open receive stream / timeout). The
-caller maps `:unsupported` back to the static allow-list guidance."""
 # Whether to ATTEMPT elicitation given a caller's advertised capabilities. Only a client that
 # advertised a non-empty capability set WITHOUT `elicitation` is treated as incapable;
 # empty/unknown caps are attempted anyway. This matters because most caller sessions arrive
@@ -719,6 +715,10 @@ caller maps `:unsupported` back to the static allow-list guidance."""
 # on failure, surfaces `:timeout` (agent retries) instead of a dead-end error.
 _caps_may_elicit(caps) = (caps isa AbstractDict && !isempty(caps)) ? haskey(caps, "elicitation") : true
 
+"""Ask the user, via MCP elicitation, whether to allow an agent to `doing` the project at
+`path` ("start a Julia session for", "run the tests of"). Returns `:once`, `:always`,
+`:denied`, `:timeout`, `:undeliverable`, or `:unsupported` (no caller, or a client that
+cannot prompt)."""
 function _elicit_session_consent(path::AbstractString; doing::AbstractString = "start a Julia session for")
     caller = _current_mcp_caller()
     isempty(caller) && return :unsupported

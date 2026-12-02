@@ -268,12 +268,6 @@ function merge_launch_config(base::LaunchConfig, override::LaunchConfig)
     )
 end
 
-"""
-    is_project_allowed(path::String) -> Bool
-
-Check whether a project path is in the allowed list and enabled.
-Normalizes with `realpath()` before comparing.
-"""
 # ── Session Preferences ───────────────────────────────────────────────────────
 # Per-session overrides for gate preferences (mirror_repl, allow_restart).
 # Stored in `session_prefs` dict within projects.json.
@@ -416,6 +410,12 @@ function projects_allow_any()::Bool
     end
 end
 
+"""
+    is_project_allowed(path::String) -> Bool
+
+Check whether a project path is in the allowed list and enabled.
+Paths are compared after `normalize_path`. `allow_any_project` in projects.json allows every path.
+"""
 function is_project_allowed(path::String)
     # An explicit opt-in disables the allow-list entirely (container workflows).
     projects_allow_any() && return true

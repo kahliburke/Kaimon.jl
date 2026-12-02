@@ -105,7 +105,7 @@ Kaimon integrates with Infiltrator.jl for interactive breakpoint debugging. When
 
 | Tool | Description | Key Parameters |
 |------|-------------|----------------|
-| `run_tests` | Run project tests in a subprocess. Supports pattern filtering and coverage. Long suites background automatically. | `pattern` (ReTest regex), `coverage`, `verbose`, `project_path`, `session` |
+| `run_tests` | Run project tests in a subprocess. Supports pattern filtering, coverage and test profiles. Long suites background automatically. | `pattern` (ReTest regex), `profile`, `coverage`, `verbose`, `project_path`, `session` |
 | `check_tests` | Check or cancel a backgrounded test run, or list runs in flight. | `run_id`, `action` (`status`/`cancel`) |
 | `profile_code` | Profile Julia code to identify performance bottlenecks. Uses `@profile` with flat output. | `code`, `session` |
 | `stress_test` | Spawn concurrent simulated MCP agents to stress-test a session. | `code`, `num_agents`, `stagger`, `timeout`, `session` |
@@ -123,9 +123,14 @@ run_tests(coverage=true)
 
 run_tests(project_path="/path/to/MyPackage.jl")
 # Run tests for a project without a gate session
+
+run_tests(profile="gpu")
+# Run with the project's [test.profiles.gpu] environment, threads, flags and ARGS
 ```
 
-Provide `project_path` (absolute path to the project) or `session` to identify the project. If neither is given and only one session is connected, that session's project is used. The test runner handles both `test/Project.toml` environments and legacy `[extras]/[targets]` layouts automatically.
+Provide `project_path` (absolute path to the project) or `session` to identify the project. If neither is given and only one session is connected, that session's project is used. A `project_path` with no connected session must be in the allowed projects list; otherwise the user is asked, as for `start_session`. The test runner handles both `test/Project.toml` environments and legacy `[extras]/[targets]` layouts automatically.
+
+`profile` names a [test profile](@ref test-profiles) from the project's `kaimon.toml`. Profiles are how a suite that selects a GPU backend, a test group or a thread count from environment variables is run, without the agent passing environment or flags itself.
 
 **Long suites background automatically**
 
@@ -149,6 +154,16 @@ Set the threshold in the Config tab, or with `KAIMON_TEST_PROMOTE_AFTER`. `0` di
 **Runs on one project are serialised**
 
 Only one test run per project is in flight at a time. Overlapping runs are rarely independent — a filtered subset and the full suite share fixtures, temp directories, ports and any global state the suite mutates, so running them together can fail outright, or pass in a way that hides a real problem. Re-requesting a run that's already going returns the existing handle; requesting a *different* one while a run is in flight tells you to wait or cancel. Raise `KAIMON_TEST_CONCURRENCY` if a suite is isolated enough to overlap safely.
+
+## [Job notices](@id job-notices)
+
+Claude Code sessions can be told when a background job they started finishes: an `ex` promoted to a background job, a backgrounded `run_tests` run, or a job a session or extension tool handed back. The agent then collects the result when the notice arrives instead of polling `check_eval` or `check_tests`. A small bridge that Claude Code launches as an MCP server delivers the notices. Print its configuration with:
+
+```
+kaimon --channel-config
+```
+
+and add the printed `kaimon-jobs` entry to `.mcp.json` (one project) or `~/.claude.json` (every project). Kaimon matches a job to the session that started it by the Claude Code process on the other end of the MCP connection, so this works for clients on the same machine as Kaimon. The notice arrives as a message from `kaimon-jobs`; with `KAIMON_CHANNEL_DELIVERY=channel` in the entry's `env` and Claude Code started with `--dangerously-load-development-channels server:kaimon-jobs`, it arrives as a channel event instead. Sessions with the bridge are told they need not poll; others see the usual polling advice. The TUI's Activity tab lists each delivered notice. Rerun `kaimon --channel-config` after updating Kaimon, since the entry names this install's paths.
 
 ## Code Search
 

@@ -50,13 +50,26 @@ flowchart TD
 `GateTool` is the struct that wraps a Julia function for exposure as an MCP tool. Kaimon reflects on the function's signature to auto-generate the MCP schema -- argument names, types, required/optional status, and docstrings are all extracted automatically.
 
 ```julia
-struct GateTool
-    name::String
-    handler::Function
-end
+GateTool(name, handler; timeout_ms = nothing, schema = nothing, description = "")
 ```
 
-The `name` field becomes the MCP tool name (potentially prefixed by the session namespace). The `handler` is any Julia function whose signature will be introspected.
+`name` becomes the MCP tool name (potentially prefixed by the session namespace). `handler` is any Julia function whose signature will be introspected. `timeout_ms` declares how long the tool may go silent before the client gives up on it.
+
+### Declared schema
+
+A handler that forwards its arguments elsewhere has no signature to reflect on. Give it a `schema` (a JSON schema for the tool's input) and a `description`, and it is called with the arguments as they come, as one `Dict{String,Any}`:
+
+```julia
+GateTool("lookup", args -> forward("lookup", args);
+         description = "Look a name up.",
+         schema = Dict("type" => "object",
+                       "properties" => Dict("name" => Dict("type" => "string")),
+                       "required" => ["name"]))
+```
+
+### Removing tools
+
+`KaimonGate.remove_tools!(["lookup"])` withdraws tools from a running gate and returns how many it removed. Kaimon drops them from its tool list on its next ping.
 
 ### Internal (hidden) tools
 
@@ -472,6 +485,28 @@ end
 ```
 
 `cancel_eval` records a request; it does not end the job. Until the code stops, `check_eval` reports the job as `running, …, cancel requested Ns ago`. When it stops, the job is recorded as `cancelled` together with its result. Code that never checks `is_cancelled()` runs to the end and is then recorded as `cancelled`. A shortened eval id works if it matches exactly one running job. Cancelling a job that has already finished leaves it unchanged and reports its status.
+
+### Notices when a job finishes
+
+A Claude Code session with Kaimon's job-notice bridge is told when a job it started finishes, so it does not have to poll `check_eval`. See [Job notices](@ref job-notices) for the setup.
+
+A tool of your own that hands back a job id can send the same notice when the job ends. Capture the caller inside the handler, since spawned tasks don't inherit it:
+
+```julia
+GateTool("render", function (scene::String)
+    caller = KaimonGate.current_caller()      # read here: spawned tasks don't inherit it
+    told = KaimonGate.caller_gets_notices()
+    Threads.@spawn begin
+        result = render_scene(scene)
+        KaimonGate.notify_caller(caller, "Render of $scene finished: $result";
+                                 kind = "render", id = scene, status = "completed")
+    end
+    return "Rendering $scene." *
+           (told ? " You'll get a notice when it finishes." : " Check render_status(scene).")
+end)
+```
+
+`notify_caller` does nothing when the caller has no bridge, or when there is no caller, so it can be called unconditionally. `caller_gets_notices()` says whether the caller will receive the notice, so the tool can tell it whether to poll.
 
 ### Listing Jobs
 
