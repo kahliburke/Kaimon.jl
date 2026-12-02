@@ -10,6 +10,7 @@ Release notes for Kaimon and KaimonGate (`lib/KaimonGate`), newest first. Each e
 - A session that gets job notices is told so when it starts a background job and when it checks one, instead of being asked to poll. Sessions without a notice bridge see the polling advice as before.
 - The TUI's Activity tab lists each delivered job notice as a `notice` row, marked with the job's outcome, with its text and the client it went to.
 - **Test profiles** ([#119](https://github.com/kahliburke/Kaimon.jl/issues/119)). A project's `kaimon.toml` can declare `[test]` defaults and named `[test.profiles.<name>]` tables setting environment variables (or removing them), threads, Julia flags and `runtests.jl` ARGS, selected with `run_tests(profile=...)`. The profile is part of a run's identity and duration history, and each run gets `KAIMON_TEST_RUN_ID` and `KAIMON_TEST_PROFILE`.
+- A gate tool with a declared schema is advertised with that schema as given.
 - A managed Qdrant or llama.cpp server whose process is alive is treated as running even while it is loading or busy: the server, extensions and agent sessions no longer each start their own, and a lock shared between them lets only one start a replacement.
 
 **Fixes:**
@@ -20,6 +21,8 @@ Release notes for Kaimon and KaimonGate (`lib/KaimonGate`), newest first. Each e
 **New:**
 - `notify_caller(caller, content; meta...)` sends a short notice to the agent session that called a tool, such as that a job it handed back as a job id has finished. Kaimon passes it to the session's job-notice bridge.
 - `caller_gets_notices()` says whether the calling agent receives those notices, so a tool can tell it there is no need to poll.
+- `GateTool(name, handler; schema, description)` declares a tool's input schema instead of reflecting it from the handler's signature, for a handler that forwards its arguments elsewhere. The handler is called with the arguments as they come.
+- `remove_tools!(names)` withdraws tools from a running gate. The server drops them on its next ping.
 
 ## Kaimon 2.16.0 (2026-11-30)
 
