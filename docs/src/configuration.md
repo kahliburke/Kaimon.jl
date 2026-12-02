@@ -242,7 +242,7 @@ flags = ["--check-bounds=yes"]               # further Julia flags
 args = ["gpu"]                               # ARGS for runtests.jl, after the pattern
 ```
 
-A named profile starts from `[test]`: `env` merges one variable at a time, `unset_env` adds to the list, and `threads`, `flags` and `args` replace the defaults when set. A run without a profile uses `[test]` alone, including one started from the TUI's Tests tab. An unknown profile name is refused with the list of profiles the project defines.
+A named profile starts from `[test]`: `env` merges one variable at a time, `unset_env` adds to the list and also removes those variables from the `[test]` `env`, and `threads`, `flags` and `args` replace the defaults when set. A run without a profile uses `[test]` alone, including one started from the TUI's Tests tab. An unknown profile name is refused with the list of profiles the project defines.
 
 Each run also gets `KAIMON_TEST_RUN_ID` and `KAIMON_TEST_PROFILE` in its environment. The profile is part of a run's identity: a run of the same pattern under another profile is not treated as a duplicate, and its duration estimate comes from runs of that profile only.
 

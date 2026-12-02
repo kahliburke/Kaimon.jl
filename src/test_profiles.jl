@@ -46,13 +46,15 @@ end
     overlay_test_profile(base, p) -> TestProfile
 
 `p` over the project defaults `base`: `env` merges per variable, `unset_env` accumulates, and
-`threads`, `flags` and `args` are replaced when `p` sets them.
+`threads`, `flags` and `args` are replaced when `p` sets them. A variable `p` unsets is also
+dropped from the defaults' `env`, so a profile can remove what `[test]` sets.
 """
 function overlay_test_profile(base::TestProfile, p::TestProfile)
     pick(o, b) = isempty(o) ? b : o
+    inherited = filter(kv -> !(first(kv) in p.unset_env), base.env)
     TestProfile(
         p.name,
-        merge(base.env, p.env),
+        merge(inherited, p.env),
         unique!(vcat(base.unset_env, p.unset_env)),
         pick(p.threads, base.threads),
         pick(p.flags, base.flags),

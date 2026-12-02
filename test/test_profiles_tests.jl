@@ -37,6 +37,7 @@ using Kaimon.Database
 
     [test.profiles.quick]
     threads = 1
+    unset_env = ["SHARED"]
     """
 
     @testset "a named profile overlays the [test] defaults" begin
@@ -53,6 +54,9 @@ using Kaimon.Database
         @test gpu.threads == "2"                       # inherited
         @test gpu.args == ["gpu"]
         @test profiles["quick"].threads == "1"          # a TOML integer reads as its text
+        # A profile can remove a variable the defaults set.
+        @test !haskey(profiles["quick"].env, "SHARED")
+        @test profiles["quick"].env["OVERRIDDEN"] == "base"
 
         plain = Kaimon.resolve_test_profile(dir, "")
         @test plain.name == "" && plain.env == defaults.env && plain.threads == "2"
