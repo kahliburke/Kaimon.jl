@@ -2,7 +2,7 @@
 
 Release notes for Kaimon and KaimonGate (`lib/KaimonGate`), newest first. Each entry is also published on the GitHub release for its tag.
 
-## Kaimon 2.17.0
+## Kaimon 2.17.0 (2026-12-02)
 
 [Diff since v2.16.0](https://github.com/kahliburke/Kaimon.jl/compare/v2.16.0...v2.17.0)
 
@@ -19,7 +19,7 @@ Release notes for Kaimon and KaimonGate (`lib/KaimonGate`), newest first. Each e
 - `run_tests` with a `project_path` that is not in the allowed projects list and has no connected session asks the user first, as `start_session` does.
 - The `embed` tool raises an error when the embedding backend returns no vector, and `qdrant_upsert_points` skips points without a vector and names them in its reply.
 
-## KaimonGate 1.10.0
+## KaimonGate 1.10.0 (2026-12-02)
 
 [Diff since KaimonGate-v1.9.0](https://github.com/kahliburke/Kaimon.jl/compare/KaimonGate-v1.9.0...KaimonGate-v1.10.0)
 
