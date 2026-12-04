@@ -128,6 +128,7 @@ function _embed_upsert!(
     n = 0
     pending = 0
     for (chunk, point_id) in _needs_embedding(prepared, have, embedding_model)
+        wait_while_paused()
         text = chunk["text"]
 
         # Chunks are already size-fit by split_to_fit; embed directly. A rare embed
@@ -211,6 +212,9 @@ function _index_files_two_pass(
     # Pass 1 — lexical (Ollama-free): keyword/identifier search lights up here.
     !silent && verbose && println("Pass 1/2 (lexical): $n files…")
     for (i, f) in enumerate(files)
+        # Pass 1 clears a changed file's vectors, so a pause stops it here rather than
+        # leaving files without vectors until the resume.
+        wait_while_paused()
         try
             prepared = _prepare_file_chunks(f, collection, max_length)
             if reindex

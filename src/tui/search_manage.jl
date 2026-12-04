@@ -577,13 +577,20 @@ function _refresh_search_manage!(m::KaimonModel)
     end
 end
 
+"""Whether `entry` can be indexed now; otherwise its row says why."""
+function _manage_can_index!(m::KaimonModel, entry)
+    reason = indexing_paused() ? "Indexing paused" :
+             !(m.search_qdrant_up && m.search_embedder_up && m.search_model_available) ?
+                 "Services not ready" : ""
+    isempty(reason) && return true
+    m.search_manage_op_status[entry.collection] = reason
+    return false
+end
+
 """Index a collection for a specific entry."""
 function _manage_index_collection!(m::KaimonModel, entry)
     _manage_entry_local!(m, entry) || return
-    if !(m.search_qdrant_up && m.search_embedder_up && m.search_model_available)
-        m.search_manage_op_status[entry.collection] = "Services not ready"
-        return
-    end
+    _manage_can_index!(m, entry) || return
     col = entry.collection
     m.search_manage_op_status[col] = "Indexing..."
     proj_path = entry.project_path
@@ -601,10 +608,7 @@ end
 """Sync a collection for a specific entry."""
 function _manage_sync_collection!(m::KaimonModel, entry)
     _manage_entry_local!(m, entry) || return
-    if !(m.search_qdrant_up && m.search_embedder_up && m.search_model_available)
-        m.search_manage_op_status[entry.collection] = "Services not ready"
-        return
-    end
+    _manage_can_index!(m, entry) || return
     col = entry.collection
     m.search_manage_op_status[col] = "Syncing..."
     proj_path = entry.project_path
@@ -626,10 +630,7 @@ end
 """Reindex (recreate) a collection for a specific entry."""
 function _manage_reindex_collection!(m::KaimonModel, entry)
     _manage_entry_local!(m, entry) || return
-    if !(m.search_qdrant_up && m.search_embedder_up && m.search_model_available)
-        m.search_manage_op_status[entry.collection] = "Services not ready"
-        return
-    end
+    _manage_can_index!(m, entry) || return
     col = entry.collection
     m.search_manage_op_status[col] = "Reindexing..."
     proj_path = entry.project_path

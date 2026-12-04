@@ -258,6 +258,22 @@ From the Collection Manager you can:
 
 The stale count shows how many files have been modified since the last indexing run. A stale collection will return outdated results for changed code. Use reindex (from the Collection Manager or `qdrant_sync_index`) to bring it up to date.
 
+## [Pausing indexing](@id index-pause)
+
+At startup Kaimon syncs the index of every enabled project in the allowed list, and it syncs a
+project again when a session connects or its files change. At most `KAIMON_INDEX_CONCURRENCY`
+projects (default 2) index at once; the rest queue. An embedding server handles requests one at a
+time, so more parallel syncs don't finish sooner, and a search's query embedding would wait behind
+them.
+
+Press `P` on the Search tab, or call `qdrant_indexing(action="pause")`, to pause indexing. Syncs
+that haven't started wait, and running ones stop before their next chunk; `P` again, or
+`action="resume"`, continues them where they stopped. While paused, `qdrant_index_project`,
+`qdrant_sync_index`, `qdrant_reindex_file` and the Collection Manager's actions are refused. Search
+works throughout. The Search tab shows how many syncs are running and waiting.
+
+A pause lasts until it is resumed or Kaimon restarts. Set `KAIMON_INDEX_PAUSED=1` to start paused.
+
 ## Collection Management Tools
 
 | Tool | Description |
@@ -265,6 +281,7 @@ The stale count shows how many files have been modified since the last indexing 
 | `qdrant_index_project` | Index or re-index a project. Use `recreate=true` to rebuild from scratch. |
 | `qdrant_sync_index` | Sync the index: re-index changed files, remove deleted ones. |
 | `qdrant_reindex_file` | Re-index a single file. |
+| `qdrant_indexing` | Show, pause or resume indexing (`action` = `status`, `pause`, `resume`). |
 | `qdrant_browse_collection` | Browse indexed points with pagination. |
 | `qdrant_collection_info` | Get vector count, size, and configuration for a collection. |
 | `qdrant_list_collections` | List all available collections. |

@@ -80,31 +80,26 @@ function _trigger_background_reindex(project_path::String, render_mode::Bool = f
     end
     @async Logging.with_logger(TUILogger()) do
         try
-            # Same readiness gate as startup auto-index. A save-triggered sync with the
-            # embedder down would delete every stale file's vectors in Pass 1, then
-            # retry each chunk six times in Pass 2 — without ever succeeding.
-            if !_indexing_services_ready(check_search_health())
-                return
-            end
-            col_name = String(get_project_collection_name(project_path))
-            if col_name == "default"
-                return
-            end
-            collections = QdrantClient.list_collections()
-            if !(col_name in collections)
-                return
-            end
-            result = sync_index(
-                project_path;
-                collection = col_name,
-                verbose = false,
-                silent = true,
-            )
-            if result.reindexed > 0 || result.deleted > 0
-                _push_log!(
-                    :info,
-                    "Auto-reindex ($col_name): $(result.reindexed) reindexed, $(result.deleted) deleted, $(result.chunks) chunks",
+            with_index_slot() do
+                # Same readiness gate as startup auto-index. A save-triggered sync with the
+                # embedder down would delete every stale file's vectors in Pass 1, then
+                # retry each chunk six times in Pass 2 — without ever succeeding.
+                _indexing_services_ready(check_search_health()) || return
+                col_name = String(get_project_collection_name(project_path))
+                col_name == "default" && return
+                col_name in QdrantClient.list_collections() || return
+                result = sync_index(
+                    project_path;
+                    collection = col_name,
+                    verbose = false,
+                    silent = true,
                 )
+                if result.reindexed > 0 || result.deleted > 0
+                    _push_log!(
+                        :info,
+                        "Auto-reindex ($col_name): $(result.reindexed) reindexed, $(result.deleted) deleted, $(result.chunks) chunks",
+                    )
+                end
             end
         catch e
             _push_log!(:warn, "Auto-reindex failed: $(sprint(showerror, e))")
@@ -146,8 +141,9 @@ end
     _startup_index_work!(m)
 
 Index work done once per launch, after managed Qdrant has had its chance to start: an
-incremental sync (or a fresh index) of each approved project, under the same concurrency
-guard as gate auto-index so nothing runs twice if a REPL for the project also connects;
+incremental sync (or a fresh index) of each approved project, queued for the index slots
+(see `with_index_slot`) under the same guard as gate auto-index so nothing runs twice if a
+REPL for the project also connects;
 then the lexical (FTS5) index is brought to parity with the vector index (no re-embedding,
 idempotent once counts match). The headless path does the latter in `_start_gate_services!`.
 """
@@ -182,50 +178,7 @@ function _auto_index_project!(project_path::String)
 
     @async Logging.with_logger(TUILogger()) do
         try
-            # Check search services health
-            health = check_search_health()
-            if !_indexing_services_ready(health)
-                return
-            end
-
-            col_name = String(get_project_collection_name(project_path))
-            if col_name == "default"
-                return
-            end
-
-            collections = QdrantClient.list_collections()
-            if col_name in collections
-                # Collection exists → incremental sync
-                result = sync_index(
-                    project_path;
-                    collection = col_name,
-                    verbose = false,
-                    silent = true,
-                )
-                if result.reindexed > 0 || result.deleted > 0
-                    _push_log!(
-                        :info,
-                        "Auto-index sync ($col_name): $(result.reindexed) reindexed, $(result.deleted) deleted",
-                    )
-                end
-            else
-                # Collection doesn't exist → full index. Extensions are left to
-                # index_project's resolver: it honours a configured extension list and
-                # otherwise uses git-aware detection, both of which beat the
-                # marker-based guess this used to pass in.
-                detected = detect_project_type(project_path)
-                _push_log!(
-                    :info,
-                    "Auto-indexing new project ($col_name) — detected type: $(detected.type)",
-                )
-                index_project(
-                    project_path;
-                    collection = col_name,
-                    silent = true,
-                    source = "gate",
-                )
-                _push_log!(:info, "Auto-index complete ($col_name)")
-            end
+            with_index_slot(() -> _auto_index_now(project_path))
         catch e
             _push_log!(:warn, "Auto-index failed: $(sprint(showerror, e))")
         finally
@@ -234,6 +187,48 @@ function _auto_index_project!(project_path::String)
             end
         end
     end
+end
+
+"""Sync `project_path`'s collection, or index it fresh when it has none. Runs in an index slot."""
+function _auto_index_now(project_path::String)
+    _indexing_services_ready(check_search_health()) || return
+
+    col_name = String(get_project_collection_name(project_path))
+    col_name == "default" && return
+
+    if col_name in QdrantClient.list_collections()
+        # Collection exists → incremental sync
+        result = sync_index(
+            project_path;
+            collection = col_name,
+            verbose = false,
+            silent = true,
+        )
+        if result.reindexed > 0 || result.deleted > 0
+            _push_log!(
+                :info,
+                "Auto-index sync ($col_name): $(result.reindexed) reindexed, $(result.deleted) deleted",
+            )
+        end
+    else
+        # Collection doesn't exist → full index. Extensions are left to
+        # index_project's resolver: it honours a configured extension list and
+        # otherwise uses git-aware detection, both of which beat the
+        # marker-based guess this used to pass in.
+        detected = detect_project_type(project_path)
+        _push_log!(
+            :info,
+            "Auto-indexing new project ($col_name) — detected type: $(detected.type)",
+        )
+        index_project(
+            project_path;
+            collection = col_name,
+            silent = true,
+            source = "gate",
+        )
+        _push_log!(:info, "Auto-index complete ($col_name)")
+    end
+    return nothing
 end
 
 # ── Lifecycle ─────────────────────────────────────────────────────────────────

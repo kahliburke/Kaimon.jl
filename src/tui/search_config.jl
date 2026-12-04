@@ -33,6 +33,10 @@ function _handle_search_key!(m::KaimonModel, evt::KeyEvent)
             end
         end
         'p' => _pull_embedding_model_async!(m)
+        'P' => begin
+            indexing_paused() ? resume_indexing!() : pause_indexing!()
+            _push_log!(:info, indexing_status_text())
+        end
         # While a start is in progress `l` and `x` do nothing: a stop then would wait for the
         # start and stop Qdrant as soon as it answered.
         'l' => (managed_qdrant_starting() ? _set_search_status!("Managed Qdrant is starting") :

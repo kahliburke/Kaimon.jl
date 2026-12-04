@@ -323,6 +323,8 @@ that is nearly always a typo in a tool name.
 | `KAIMON_CACHE_DIR` | all | Use this directory for the cache (database, sockets, sessions, logs) instead of the default. Its gates must see the same value to find it. |
 | `KAIMON_RESTRICTED` | all | `1`: a request that names no tools in `X-Kaimon-Allowed-Tools`, from a session no agent owns, may use none. |
 | `KAIMON_CODE_INDEX` | all | `0`: no automatic code indexing, and no FTS catch-up or pruning over the shared Qdrant. |
+| `KAIMON_INDEX_CONCURRENCY` | all | Projects that may index at once (default `2`). See [Pausing indexing](@ref index-pause). |
+| `KAIMON_INDEX_PAUSED` | all | `1`: start with indexing paused. Resume from the Search tab or with `qdrant_indexing`. |
 | `KAIMON_AGENT_SESSIONS` | all | `shared` or `private`. Overrides the `agent_sessions` preference. |
 | `KAIMON_PRINT_STRIP` | all | `off`, `moderate` or `high`. Overrides the `print_strip` preference. See [Print Stripping](@ref print-strip). |
 | `KAIMON_TEST_PROMOTE_AFTER` | all | Seconds a test run may hold the foreground before `run_tests` backgrounds it (default `30`). `0` never backgrounds. |

@@ -101,7 +101,7 @@ The tab has three panes:
 
 Press `/` to focus the query input, type a natural language description, and press `Enter`. Use `Tab` to move to results and `↑`/`↓` to scroll.
 
-Press `i` to index the current project, `m` to open the Collection Manager, and `o` to configure the embedding model.
+Press `m` to open the Collection Manager, `o` to configure the embedding model, and `P` to pause or resume indexing.
 
 ![Search model configuration](./assets/kaimon_search_config.gif)
 

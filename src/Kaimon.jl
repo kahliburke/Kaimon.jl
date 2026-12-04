@@ -237,6 +237,7 @@ include("qdrant_indexer_config.jl")
 include("qdrant_indexer_cache.jl")
 include("qdrant_indexer_discovery.jl")
 include("qdrant_indexer_chunk.jl")
+include("index_control.jl")   # pause and concurrency limit for all index work
 include("qdrant_indexer_index.jl")
 include("rate_governor.jl")
 include("service_endpoint.jl")
@@ -261,6 +262,7 @@ function __init__()
     # precompile-baked placeholder; see tui/io.jl).
     _SERVER_START_TIME[] = Dates.now()
     KaimonGate._load_env_settings!(_ENV_SETTINGS)
+    _INDEX_PAUSED[] = _INDEX_START_PAUSED[]
 
     # The Qdrant client asks Kaimon where Qdrant is and which key it takes (search settings, then
     # the managed instance's record). Installed at runtime: a function in a precompiled Ref would

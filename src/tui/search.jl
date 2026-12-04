@@ -126,6 +126,17 @@ function _view_search_status(m::KaimonModel, area::Rect, buf::Buffer)
         y += 1
     end
 
+    # ── Background indexing, while it runs or is paused ──
+    idx = indexing_status()
+    if idx.paused || idx.active + idx.waiting > 0
+        _write_spans!(buf, x, y, [
+            idx.paused ? ("⏸ ", tstyle(:warning)) : ("⟳ ", tstyle(:accent)),
+            (indexing_status_text(idx) * "  ", dim),
+            ("[P]", tstyle(:warning)), (idx.paused ? " resume" : " pause", dim),
+        ])
+        y += 1
+    end
+
     # ── Row 2: Collection selector (◀ ▶ arrows) + Filter ──
     if !isempty(m.search_collections)
         sel = clamp(m.search_selected_collection, 1, length(m.search_collections))

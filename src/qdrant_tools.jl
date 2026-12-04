@@ -663,7 +663,9 @@ qdrant_index_project_tool = @mcp_tool(
     ),
     function (args)
         # Indexing embeds with the configured model, so that is the one that must be available.
-        err = _require_services(need_embedder = true, model = configured_embedding_model())
+        err = something(_paused_refusal(),
+                        _require_services(need_embedder = true, model = configured_embedding_model()),
+                        Some(nothing))
         err !== nothing && return err
 
         project_path = get(args, "project_path", pwd())
@@ -728,7 +730,9 @@ qdrant_sync_index_tool = @mcp_tool(
     ),
     function (args)
         # Indexing embeds with the configured model, so that is the one that must be available.
-        err = _require_services(need_embedder = true, model = configured_embedding_model())
+        err = something(_paused_refusal(),
+                        _require_services(need_embedder = true, model = configured_embedding_model()),
+                        Some(nothing))
         err !== nothing && return err
 
         project_path = get(args, "project_path", pwd())
@@ -778,7 +782,9 @@ qdrant_reindex_file_tool = @mcp_tool(
     ),
     function (args)
         # Indexing embeds with the configured model, so that is the one that must be available.
-        err = _require_services(need_embedder = true, model = configured_embedding_model())
+        err = something(_paused_refusal(),
+                        _require_services(need_embedder = true, model = configured_embedding_model()),
+                        Some(nothing))
         err !== nothing && return err
 
         file_path = get(args, "file_path", "")
@@ -808,6 +814,37 @@ qdrant_reindex_file_tool = @mcp_tool(
             verbose = false,
         )
         return "✓ Re-indexed $chunks chunks for $(basename(file_path)) in '$collection'."
+    end
+)
+
+qdrant_indexing_tool = @mcp_tool(
+    :qdrant_indexing,
+    """Show, pause or resume Kaimon's code indexing.
+
+Pausing holds every index and sync: queued ones wait, running ones stop before their next chunk, and
+the index tools refuse until it is resumed. Resuming continues them where they stopped. Search keeps
+working throughout. A pause lasts until it is resumed or Kaimon restarts.""",
+    Dict(
+        "type" => "object",
+        "properties" => Dict(
+            "action" => Dict(
+                "type" => "string",
+                "enum" => ["status", "pause", "resume"],
+                "description" => "status (default), pause or resume",
+            ),
+        ),
+        "required" => [],
+    ),
+    function (args)
+        action = string(get(args, "action", "status"))
+        if action == "pause"
+            pause_indexing!()
+        elseif action == "resume"
+            resume_indexing!()
+        elseif action != "status"
+            return "Error: action must be status, pause or resume"
+        end
+        return indexing_status_text()
     end
 )
 
@@ -1113,6 +1150,7 @@ function create_qdrant_tools()
         qdrant_index_project_tool,
         qdrant_sync_index_tool,
         qdrant_reindex_file_tool,
+        qdrant_indexing_tool,
         # Vector-DB admin — gated off by default via DEFAULT_OFF_TOOLS (kaimon_tools.jl)
         qdrant_collection_info_tool,
         qdrant_collection_exists_tool,

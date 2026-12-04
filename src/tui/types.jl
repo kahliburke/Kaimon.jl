@@ -347,7 +347,7 @@ const TAB_ADVANCED   = 10
 
     # ── Search tab (tab 7) ──
     search_layout::ResizableLayout =
-        ResizableLayout(Vertical, [Fixed(6), Fixed(3), Fill()])
+        ResizableLayout(Vertical, [Fixed(7), Fixed(3), Fill()])
     search_qdrant_up::Bool = false
     search_embedder_up::Bool = false
     search_embedding_backend::Symbol = :ollama   # from the health check (render stays syscall-free)
