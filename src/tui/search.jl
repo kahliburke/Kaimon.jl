@@ -154,15 +154,7 @@ function _view_search_status(m::KaimonModel, area::Rect, buf::Buffer)
             (_search_filter_label(m), tstyle(:accent)),
         ])
     else
-        if qdrant_up
-            _write_spans!(buf, x, y, [
-                ("no collections — ", tstyle(:border)),
-                ("[i]", tstyle(:warning)),
-                (" index current project", dim),
-            ])
-        else
-            _write_spans!(buf, x, y, [("no collections", tstyle(:border))])
-        end
+        _write_spans!(buf, x, y, [("no collections", tstyle(:border))])
     end
     y += 1
 
