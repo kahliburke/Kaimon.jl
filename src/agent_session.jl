@@ -108,6 +108,23 @@ function _permission_preset(p::AbstractString)
                      ("acceptEdits", String[], String[], false)    # "default": edits only
 end
 
+"""
+    _spawn_denials(disallowed, preset_deny, allowed) -> Vector{String}
+
+The deny list a spawn runs with: the caller's, plus the preset's denials of the CLI's own tools
+except those the caller allowed by bare name (case aside: an ACP agent names its tools in lower
+case). The preset's denials ride on top of the caller's, never instead, so the recursion guard
+(`AGENT_SELF_TOOLS`, in the caller's default) cannot be lifted. A preset's deny half keeps out the
+native tools nobody asked for; a native tool the caller allowed explicitly is one it asked for, and
+under `specialist` the allowlist is what bounds it. A pattern entry such as `Read(/dir/**)` lifts
+nothing: it narrows a tool rather than asking for it.
+"""
+function _spawn_denials(disallowed::AbstractVector{<:AbstractString}, preset_deny::AbstractVector{<:AbstractString},
+                        allowed::AbstractVector{<:AbstractString})
+    asked = Set(lowercase(String(t)) for t in allowed)
+    return unique(String[disallowed; [t for t in preset_deny if !(lowercase(t) in asked)]])
+end
+
 """Split an optional inline effort suffix off a Claude model string:
 `"claude-sonnet-5/high"` → `("claude-sonnet-5", "high")`; `"sonnet"` → `("sonnet", nothing)`.
 Claude ids/aliases never contain `/`, so the last `/` (if any) delimits the effort level.
@@ -184,9 +201,7 @@ function agent_open(; cwd::String,
     end
 
     pmode, pallow, pdeny, dangerous = _permission_preset(permission)
-    # The preset's denials ride ON TOP of the caller's, never instead: the recursion guard
-    # (AGENT_SELF_TOOLS) is in that default and a preset must not be able to lift it.
-    disallowed_tools = unique(vcat(disallowed_tools, pdeny))
+    disallowed_tools = _spawn_denials(disallowed_tools, pdeny, allowed_tools)
     final_mode = permission_mode === nothing ? pmode : permission_mode  # explicit mode overrides preset
     final_allowed = unique(vcat(allowed_tools, pallow))                  # preset composes with explicit allowlist
     # Backend selection by model string — "ollama:<tag>" and "vmlx:<tag>" drive a

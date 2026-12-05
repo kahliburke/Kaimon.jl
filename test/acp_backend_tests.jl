@@ -329,6 +329,32 @@ end
     end
 end
 
+@testset "ACP: a specialist keeps the native tools it was allowed by name" begin
+    deny = Kaimon._permission_preset("specialist")[3]
+    files = ["read", "write", "edit"]       # an ACP agent's own names for them
+    d = Kaimon._spawn_denials(Kaimon.AGENT_SELF_TOOLS, deny, files)
+    @test !any(t -> lowercase(t) in files, d)
+    @test all(t -> t in d, ["Bash", "Glob", "Grep", "NotebookEdit"])
+    @test all(t -> t in d, Kaimon.AGENT_SELF_TOOLS)
+
+    b = Kaimon.ACPClientBackend(; argv = ["true"], permission = "specialist",
+                                allowed_tools = files, disallowed_tools = d)
+    tc(; title = "", kind = "") = Dict{String,Any}("title" => title, "kind" => kind)
+    @test Kaimon._denied_tool(b, tc(title = "Read BRIEF.md", kind = "read")) === nothing
+    @test Kaimon._denied_tool(b, tc(title = "Write out.json", kind = "edit")) === nothing
+    @test Kaimon._denied_tool(b, tc(title = "Bash", kind = "execute")) !== nothing
+    @test Kaimon._acp_decide(b, "read")["allow"] === true
+    @test Kaimon._acp_decide(b, "bash")["allow"] === false
+
+    # Allowing a tool by pattern narrows it; it does not lift the preset's denial.
+    @test "Read" in Kaimon._spawn_denials(String[], deny, ["Read(/tmp/x/**)"])
+    # Nor can an allowlist lift the recursion guard, which is the caller's own denial.
+    guard = first(Kaimon.AGENT_SELF_TOOLS)
+    @test guard in Kaimon._spawn_denials(Kaimon.AGENT_SELF_TOOLS, deny, [guard])
+    # Nothing allowed: the preset's whole deny half stands.
+    @test Set(Kaimon._spawn_denials(String[], deny, String[])) == Set(deny)
+end
+
 @testset "ACP: session/new hands the agent its own deny list" begin
     # The ask-time check cannot see a read the agent never asks about, so the list goes to the
     # agent as well. claude-agent-acp spreads `_meta.claudeCode.options` into its SDK query.

@@ -72,7 +72,7 @@ function with_fake_agent(f; steps = Any[], caps = Dict{String,Any}(), cwd = mkte
     # `nothing` means take what the preset would give a real spawn, which is what `agent_open`
     # composes. A test that cares about the deny list passes its own.
     deny = disallowed_tools === nothing ?
-           unique(vcat(Kaimon.AGENT_SELF_TOOLS, Kaimon._permission_preset(permission)[3])) :
+           Kaimon._spawn_denials(Kaimon.AGENT_SELF_TOOLS, Kaimon._permission_preset(permission)[3], allowed_tools) :
            collect(String, disallowed_tools)
     b = ACPClientBackend(; argv = fake_agent_argv(prog), permission = permission,
                          allowed_tools = allowed_tools, allow_writes = allow_writes,
