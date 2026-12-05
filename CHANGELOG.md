@@ -2,6 +2,25 @@
 
 Release notes for Kaimon and KaimonGate (`lib/KaimonGate`), newest first. Each entry is also published on the GitHub release for its tag.
 
+## Kaimon 2.18.0 (unreleased)
+
+[Diff since v2.17.0](https://github.com/kahliburke/Kaimon.jl/compare/v2.17.0...v2.18.0)
+
+**New:**
+- **Pause indexing.** `P` on the Search tab, or the new `qdrant_indexing` tool (`action` = `status`, `pause`, `resume`), pauses all code indexing: queued syncs wait, running ones stop before their next file or chunk, and the index tools and Collection Manager actions are refused until it is resumed, which continues each sync where it stopped. Search works throughout. The Search tab shows how many syncs are running and waiting. `KAIMON_INDEX_PAUSED=1` starts Kaimon paused.
+- At most `KAIMON_INDEX_CONCURRENCY` projects (default 2) index at once in the background, at startup and on connects and file changes, so a search's query embedding no longer waits behind a sync of every allowed project.
+- An agent's allowlist keeps the native CLI tools it names even when a preset denies them, so a specialist can read and write in its own folder. The allowlist and the workspace boundary still bound it.
+
+**Fixes:**
+- The Search tab no longer offers an `[i]` key that does nothing.
+
+## KaimonGate 1.10.1 (unreleased)
+
+[Diff since KaimonGate-v1.10.0](https://github.com/kahliburke/Kaimon.jl/compare/KaimonGate-v1.10.0...KaimonGate-v1.10.1)
+
+**Fixes:**
+- A process started from an eval (`run`, `success`, `InteractiveUtils.clipboard`) gets the real stdout and stderr. An eval no longer hangs until a background process it leaves behind, such as a clipboard daemon or `cmd &`, exits ([#120](https://github.com/kahliburke/Kaimon.jl/issues/120)).
+
 ## Kaimon 2.17.0 (2026-12-02)
 
 [Diff since v2.16.0](https://github.com/kahliburke/Kaimon.jl/compare/v2.16.0...v2.17.0)
