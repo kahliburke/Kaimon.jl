@@ -2,7 +2,7 @@
 
 Release notes for Kaimon and KaimonGate (`lib/KaimonGate`), newest first. Each entry is also published on the GitHub release for its tag.
 
-## Kaimon 2.18.0 (unreleased)
+## Kaimon 2.18.0 (2026-12-05)
 
 [Diff since v2.17.0](https://github.com/kahliburke/Kaimon.jl/compare/v2.17.0...v2.18.0)
 
@@ -14,7 +14,7 @@ Release notes for Kaimon and KaimonGate (`lib/KaimonGate`), newest first. Each e
 **Fixes:**
 - The Search tab no longer offers an `[i]` key that does nothing.
 
-## KaimonGate 1.10.1 (unreleased)
+## KaimonGate 1.10.1 (2026-12-05)
 
 [Diff since KaimonGate-v1.10.0](https://github.com/kahliburke/Kaimon.jl/compare/KaimonGate-v1.10.0...KaimonGate-v1.10.1)
 
