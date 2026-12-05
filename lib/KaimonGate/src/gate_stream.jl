@@ -668,6 +668,13 @@ function (r::Base.RedirectStdStream)(io::_CaptureIO)
     return io
 end
 
+# A child process started with the mux as a stream gets the real stream underneath it. For
+# a stream without a file descriptor, Base links the child through a pipe and a copy task
+# that `wait(::Process)` waits on until EOF, so a background process that inherits the pipe
+# (a clipboard daemon, `cmd &`) would hold `run` until it exits. The copy task wouldn't
+# capture anyway: it runs outside the eval's task, so its writes pass to the real stream.
+Base.setup_stdio(io::_CaptureIO, child_readable::Bool) = Base.setup_stdio(io.orig, child_readable)
+
 # A `using`/`import` triggers precompilation, whose progress bar and failed-task notices are
 # written as raw bytes through Base.stdout/stderr and would crash the `_CaptureIO` mux (see
 # _with_uncaptured_streams), so a statement that loads packages runs with the real streams.

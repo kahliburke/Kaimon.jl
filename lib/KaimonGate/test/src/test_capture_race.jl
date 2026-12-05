@@ -237,3 +237,22 @@ end
         KaimonGate._restore_capture!()
     end
 end
+
+@testset "a background process keeping stderr open doesn't hold run (#120)" begin
+    if Sys.iswindows()
+        @test_skip "needs sh"
+    else
+        KaimonGate._ensure_capture_installed!()
+        try
+            @test stderr isa KaimonGate._CaptureIO
+            # The shell exits at once; the sleep it leaves behind inherits stderr.
+            t0 = time()
+            pid = parse(Int, readchomp(pipeline(`sh -c "sleep 30 >/dev/null & echo \$!"`, stderr = stderr)))
+            elapsed = time() - t0
+            run(`kill $pid`)
+            @test elapsed < 10
+        finally
+            KaimonGate._restore_capture!()
+        end
+    end
+end
