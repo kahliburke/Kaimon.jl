@@ -277,8 +277,9 @@ function _parse_test_line_inner!(run::TestRun, line::String)::Bool
     # already in_summary and UPDATE the header. (Previously this only fired when NOT
     # in_summary, so the second header fell through to the end-of-summary path and
     # the failing rows + final aggregate were dropped → "Fail: 0" on a failing run.)
+    # With its stats on, ReTest follows the column names with `|  Time / Compile / GC |…`.
     let retest_header = match(
-            r"^\s+(Pass|Fail|Error|Broken|Total)(\s+(Pass|Fail|Error|Broken|Total))*\s*$",
+            r"^\s+(Pass|Fail|Error|Broken|Total)(\s+(Pass|Fail|Error|Broken|Total))*\s*(\|.*)?$",
             line,
         )
         if retest_header !== nothing
@@ -535,7 +536,10 @@ function _parse_summary_line!(run::TestRun, state::_ParserState, line::String)::
 
         name_section = line[1:prevind(line, pipe_pos)]
         name_part = strip(name_section)
+        # the counts end at the next `|`; ReTest's time and allocation columns follow it
         values_part = line[nextind(line, pipe_pos):end]
+        next_pipe = findfirst('|', values_part)
+        next_pipe === nothing || (values_part = values_part[1:prevind(values_part, next_pipe)])
 
         # Calculate depth from leading whitespace in the name section
         leading = length(name_section) - length(lstrip(name_section))

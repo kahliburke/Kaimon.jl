@@ -373,6 +373,26 @@ using Kaimon:
         delete!(_PARSER_STATES, 111)
     end
 
+    @testset "ReTest summary with its time and allocation columns" begin
+        # ReTest's stats columns follow the counts after a `|`, in the header and in each row;
+        # their figures are not counts.
+        run = TestRun(; id = 112, project_path = "/tmp/test_project")
+        for line in [
+            "                                            Pass  Fail  |  Time / Compile / GC |   Alloc   ΔRSS |",
+            "the system's output, moved once it held |     16        |   0.35s  66.5%       |   23.7M        |",
+            "a second one                            |      3     1  |  12.04s   2.1%  0.5% |    1.2G  40.1M |",
+        ]
+            parse_test_line!(run, line)
+        end
+        i = findfirst(r -> r.name == "the system's output, moved once it held", run.results)
+        @test i !== nothing && run.results[i].pass_count == 16 && run.results[i].total_count == 16
+        j = findfirst(r -> r.name == "a second one", run.results)
+        @test j !== nothing && run.results[j].pass_count == 3 && run.results[j].fail_count == 1
+        @test run.total_pass == 19 && run.total_fail == 1
+
+        delete!(_PARSER_STATES, 112)
+    end
+
     @testset "ReTest passing summary still parses (no regression)" begin
         run = TestRun(; id = 110, project_path = "/tmp/test_project")
         for line in [
