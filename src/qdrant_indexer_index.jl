@@ -208,6 +208,7 @@ function _index_files_two_pass(
     # advances monotonically. Best-effort — a throwing callback must never abort indexing.
     report(phase, i, chunks) = progress_cb === nothing ? nothing :
         (try; progress_cb(phase, i, n, chunks); catch; end)
+    index_progress!("lexical pass"; done = 0, total = n)
 
     # Pass 1 — lexical (Ollama-free): keyword/identifier search lights up here.
     !silent && verbose && println("Pass 1/2 (lexical): $n files…")
@@ -227,11 +228,13 @@ function _index_files_two_pass(
             with_index_logger(() -> @warn "Lexical pass failed for file" file = basename(f) reason = sprint(showerror, e))
         end
         report(1, i, 0)
+        index_progress!("lexical pass"; done = i, total = n)
     end
 
     # Pass 2 — semantic (embeddings + vector upsert).
     !silent && verbose && println("Pass 2/2 (embeddings): $n files…")
     total = 0
+    index_progress!("embedding"; done = 0, total = n)
     for (i, f) in enumerate(files)
         try
             prepared = _prepare_file_chunks(f, collection, max_length)
@@ -254,6 +257,7 @@ function _index_files_two_pass(
             with_index_logger(() -> @error "Error indexing file" file = f reason = sprint(showerror, e))
         end
         report(2, i, total)
+        index_progress!("embedding"; done = i, total = n)
     end
     return total
 end
@@ -698,6 +702,25 @@ function _run_coalesced(key::String, f)
     end
 end
 
+"""
+    sync_pending(project_path; collection=nothing) -> Bool
+
+Whether [`sync_index`](@ref) would change anything: a file is new or modified since it was
+indexed, or an indexed file is gone from disk. Reads the file list, file times, the index
+state and the lexical index's file list, and never calls the embedding model, so it can
+decide whether a sync is worth queueing.
+"""
+function sync_pending(project_path::String; collection::Union{String,Nothing}=nothing)
+    col_name = collection === nothing ? get_project_collection_name(project_path) : normalize_collection_name(collection)
+    cfg = resolve_index_config(project_path)
+    isempty(cfg.dirs) && return false
+    files = collect_index_files(project_path; dirs=cfg.dirs,
+        extensions=cfg.extensions, exclude_dirs=cfg.exclude_dirs)
+    isempty(_filter_stale(project_path, files)) || return true
+    isempty(get_deleted_files(project_path)) || return true
+    return !isempty(_orphan_files(col_name))
+end
+
 function sync_index(
     project_path::String=pwd();
     collection::Union{String,Nothing}=nothing,
@@ -740,6 +763,7 @@ function _sync_index_impl(
     !silent && verbose && println("🔄 Syncing index for collection '$col_name' ($(length(dirs_to_sync)) director$(length(dirs_to_sync) == 1 ? "y" : "ies"))...")
     with_index_logger(() -> @info "Starting index sync" collection = col_name dirs = dirs_to_sync extensions = cfg.extensions origin = cfg.origin)
 
+    index_progress!("scanning files")
     all_files = collect_index_files(project_path; dirs=dirs_to_sync,
         extensions=cfg.extensions, exclude_dirs=cfg.exclude_dirs)
     stale_files = _filter_stale(project_path, all_files)
@@ -756,6 +780,7 @@ function _sync_index_impl(
     total_chunks = 0
 
     # Handle deleted files (remove from the project collection + FTS)
+    isempty(deleted_files) || index_progress!("removing deleted files"; total = length(deleted_files))
     for file_path in deleted_files
         !silent && verbose && println("  Removing deleted: $(basename(file_path))")
         with_index_logger(() -> @info "Removing deleted file" file = basename(file_path))

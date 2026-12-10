@@ -881,6 +881,22 @@ end
         @test occursin("managed by Kaimon", txt)
     end
 
+    @testset "each running sync gets a line in the Search tab" begin
+        m = Kaimon.KaimonModel()
+        m.search_qdrant_up = m.search_embedder_up = m.search_model_available = true
+        idx = (paused = false, active = 2, waiting = 3, concurrency = 2,
+               jobs = [(name = "alpha", phase = "embedding", done = 34, total = 120, elapsed = 130.0),
+                       (name = "betaproject", phase = "scanning files", done = 0, total = 0, elapsed = 4.0)])
+        area = Tachikoma.Rect(1, 1, 100, 9)
+        buf = Tachikoma.Buffer(area)
+        Kaimon._view_search_status(m, area, buf, idx)
+        txt = Tachikoma.buffer_to_text(buf, area)
+        @test occursin("Indexing 2 of up to 2 projects, 3 waiting", txt)
+        @test occursin(r"alpha\s+embedding 34/120 files\s+2m10s", txt)
+        @test occursin(r"betaproject\s+scanning files\s+4s", txt)
+        @test occursin("[/] search", txt)       # the key hints keep their row
+    end
+
     @testset "one check runs at a time; a request made during it runs after it" begin
         m = Kaimon.KaimonModel()
         m._search_health_running = true

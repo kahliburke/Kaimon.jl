@@ -278,8 +278,10 @@ the file by hand applies after Kaimon restarts.
 ## [Pausing indexing](@id index-pause)
 
 At startup Kaimon syncs the index of every enabled project in the allowed list, and it syncs a
-project again when a session connects or its files change. At most `KAIMON_INDEX_CONCURRENCY`
-projects (default 2) index at once; the rest queue. An embedding server handles requests one at a
+project again when a session connects or its files change. Before queueing a project it checks
+the project's file list and modification times against its index, without calling the embedding
+model, and skips a project with nothing new, changed or deleted. At most
+`KAIMON_INDEX_CONCURRENCY` projects (default 2) index at once; the rest queue. An embedding server handles requests one at a
 time, so more parallel syncs don't finish sooner, and a search's query embedding would wait behind
 them.
 
@@ -287,7 +289,10 @@ Press `P` on the Search tab, or call `qdrant_indexing(action="pause")`, to pause
 that haven't started wait, and running ones stop before their next chunk; `P` again, or
 `action="resume"`, continues them where they stopped. While paused, `qdrant_index_project`,
 `qdrant_sync_index`, `qdrant_reindex_file` and the Collection Manager's actions are refused. Search
-works throughout. The Search tab shows how many syncs are running and waiting.
+works throughout. The Search tab shows how many syncs are running and waiting, with a line for
+each running sync: its project, what it is doing (scanning files, the lexical pass, or embedding,
+with files done of the total) and how long it has been running. `qdrant_indexing` reports the
+same lines.
 
 A pause lasts until it is resumed or Kaimon restarts. Set `KAIMON_INDEX_PAUSED=1` to start paused.
 

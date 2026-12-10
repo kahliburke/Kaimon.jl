@@ -63,12 +63,44 @@ function _index_slots()
     end
 end
 
+# ── Running syncs ───────────────────────────────────────────────────────────
+# Each sync holding a slot has a record of what it is doing, for the Search tab and the
+# qdrant_indexing tool. The sync's task finds its own record in task-local storage, so the
+# indexer reports progress with `index_progress!` without passing it down.
+
+mutable struct IndexJob
+    name::String
+    phase::String
+    done::Int
+    total::Int
+    const started::Float64
+end
+
+const _INDEX_JOBS = IndexJob[]
+const _INDEX_JOBS_LOCK = ReentrantLock()
+
 """
-    with_index_slot(f)
+    index_progress!(phase; done=0, total=0)
+
+Record what the calling sync is doing (`phase`, and `done` of `total` files when it counts).
+Does nothing outside [`with_index_slot`](@ref).
+"""
+function index_progress!(phase::AbstractString; done::Integer = 0, total::Integer = 0)
+    job = get(task_local_storage(), :kaimon_index_job, nothing)
+    job === nothing && return nothing
+    job.phase = String(phase)
+    job.done = done
+    job.total = total
+    return nothing
+end
+
+"""
+    with_index_slot(f; name="")
 
 Run `f` once indexing isn't paused and one of the [`index_concurrency`](@ref) slots is free.
+While it runs, the sync shows as `name` in [`indexing_status`](@ref).
 """
-function with_index_slot(f)
+function with_index_slot(f; name::AbstractString = "")
     slots = _index_slots()
     Threads.atomic_add!(_INDEX_WAITING, 1)
     acquired = false
@@ -80,9 +112,12 @@ function with_index_slot(f)
         Threads.atomic_sub!(_INDEX_WAITING, 1)
     end
     Threads.atomic_add!(_INDEX_ACTIVE, 1)
+    job = IndexJob(isempty(name) ? "index" : String(name), "starting", 0, 0, time())
+    lock(() -> push!(_INDEX_JOBS, job), _INDEX_JOBS_LOCK)
     try
-        return f()
+        return task_local_storage(f, :kaimon_index_job, job)
     finally
+        lock(() -> filter!(j -> j !== job, _INDEX_JOBS), _INDEX_JOBS_LOCK)
         Threads.atomic_sub!(_INDEX_ACTIVE, 1)
         acquired && Base.release(slots)
     end
@@ -92,10 +127,38 @@ end
     indexing_status() -> NamedTuple
 
 `paused`, `active` (syncs holding a slot, stopped between chunks when paused), `waiting`
-(syncs queued for a slot or a resume) and `concurrency`.
+(syncs queued for a slot or a resume), `concurrency`, and `jobs`: the running syncs, oldest
+first, each with `name`, `phase`, `done`, `total` and `elapsed` seconds.
 """
-indexing_status() = (paused = indexing_paused(), active = _INDEX_ACTIVE[],
-                     waiting = _INDEX_WAITING[], concurrency = index_concurrency())
+function indexing_status()
+    now_t = time()
+    jobs = lock(_INDEX_JOBS_LOCK) do
+        [(name = j.name, phase = j.phase, done = j.done, total = j.total,
+          elapsed = now_t - j.started) for j in _INDEX_JOBS]
+    end
+    return (paused = indexing_paused(), active = _INDEX_ACTIVE[], waiting = _INDEX_WAITING[],
+            concurrency = index_concurrency(), jobs = jobs)
+end
+
+"""What a running sync is doing, e.g. `embedding 34/120 files`."""
+index_job_phase(j) = j.total > 0 ? "$(j.phase) $(j.done)/$(j.total) files" : j.phase
+
+"""Elapsed seconds as `45s`, `2m10s` or `1h05m`."""
+function _elapsed_label(s::Real)
+    s = round(Int, s)
+    s < 60 && return "$(s)s"
+    s < 3600 && return "$(s ÷ 60)m$(lpad(s % 60, 2, '0'))s"
+    return "$(s ÷ 3600)h$(lpad((s % 3600) ÷ 60, 2, '0'))m"
+end
+
+"""[`indexing_status_text`](@ref) followed by a line for each running sync."""
+function indexing_report(s = indexing_status())
+    lines = [indexing_status_text(s)]
+    for j in s.jobs
+        push!(lines, "  $(j.name): $(index_job_phase(j)), $(_elapsed_label(j.elapsed))")
+    end
+    return join(lines, "\n")
+end
 
 """The reply an index or sync request gets while indexing is paused, else `nothing`."""
 _paused_refusal() = indexing_paused() ?

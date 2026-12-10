@@ -7,7 +7,16 @@ function view_search(m::KaimonModel, area::Rect, buf::Buffer)
     rows = split_layout(m.search_layout, area)
     length(rows) >= 3 || return
 
-    _view_search_status(m, rows[1], buf)
+    # The status pane grows by a line per running sync, taken from the results pane.
+    idx = indexing_status()
+    extra = min(length(idx.jobs), max(0, rows[3].height - 3))
+    if extra > 0
+        rows = [Rect(rows[1].x, rows[1].y, rows[1].width, rows[1].height + extra),
+                Rect(rows[2].x, rows[2].y + extra, rows[2].width, rows[2].height),
+                Rect(rows[3].x, rows[3].y + extra, rows[3].width, rows[3].height - extra)]
+    end
+
+    _view_search_status(m, rows[1], buf, idx)
     _view_search_query(m, rows[2], buf)
     _view_search_results(m, rows[3], buf)
 
@@ -36,7 +45,7 @@ function view_search(m::KaimonModel, area::Rect, buf::Buffer)
 end
 
 """Pane 1: Health status, collection selector, filter."""
-function _view_search_status(m::KaimonModel, area::Rect, buf::Buffer)
+function _view_search_status(m::KaimonModel, area::Rect, buf::Buffer, idx = indexing_status())
     blk = Block(
         title = "Semantic Search",
         border_style = _pane_border(m, TAB_SEARCH, 1),
@@ -126,8 +135,7 @@ function _view_search_status(m::KaimonModel, area::Rect, buf::Buffer)
         y += 1
     end
 
-    # ── Background indexing, while it runs or is paused ──
-    idx = indexing_status()
+    # ── Background indexing, while it runs or is paused: a line per running sync ──
     if idx.paused || idx.active + idx.waiting > 0
         _write_spans!(buf, x, y, [
             idx.paused ? ("⏸ ", tstyle(:warning)) : ("⟳ ", tstyle(:accent)),
@@ -135,6 +143,17 @@ function _view_search_status(m::KaimonModel, area::Rect, buf::Buffer)
             ("[P]", tstyle(:warning)), (idx.paused ? " resume" : " pause", dim),
         ])
         y += 1
+        name_w = isempty(idx.jobs) ? 0 : min(28, maximum(j -> textwidth(j.name), idx.jobs))
+        for j in idx.jobs
+            y > bottom(inner) && break
+            _write_spans!(buf, x, y, [
+                ("    ", dim),
+                (rpad(first(j.name, name_w), name_w) * "  ", tstyle(:accent)),
+                (rpad(index_job_phase(j), 30), txt),
+                (_elapsed_label(j.elapsed), dim),
+            ])
+            y += 1
+        end
     end
 
     # ── Row 2: Collection selector (◀ ▶ arrows) + Filter ──

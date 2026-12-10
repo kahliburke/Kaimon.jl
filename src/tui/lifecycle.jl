@@ -36,53 +36,10 @@ end
 """
     _trigger_background_reindex(project_path)
 
-Async reindex: check that a Qdrant collection exists for this project, then
-run `sync_index` silently. Results are logged to the TUI server log.
-Skips if a reindex is already in progress for this project.
+Sync a project whose files changed, in the background, if it already has a collection.
 """
-function _trigger_background_reindex(project_path::String, render_mode::Bool = false)
-    (render_mode || !code_indexing()) && return
-    # Skip if project_path is empty or would result in "default" collection
-    if isempty(project_path) || project_path == "/"
-        return
-    end
-    # Concurrent guard — skip if already reindexing this project
-    lock(_REINDEX_LOCK) do
-        project_path in _REINDEX_IN_PROGRESS && return
-        push!(_REINDEX_IN_PROGRESS, project_path)
-    end
-    @async Logging.with_logger(TUILogger()) do
-        try
-            with_index_slot() do
-                # Same readiness gate as startup auto-index. A save-triggered sync with the
-                # embedder down would delete every stale file's vectors in Pass 1, then
-                # retry each chunk six times in Pass 2 — without ever succeeding.
-                _indexing_services_ready(check_search_health()) || return
-                col_name = String(get_project_collection_name(project_path))
-                col_name == "default" && return
-                col_name in QdrantClient.list_collections() || return
-                result = sync_index(
-                    project_path;
-                    collection = col_name,
-                    verbose = false,
-                    silent = true,
-                )
-                if result.reindexed > 0 || result.deleted > 0
-                    _push_log!(
-                        :info,
-                        "Auto-reindex ($col_name): $(result.reindexed) reindexed, $(result.deleted) deleted, $(result.chunks) chunks",
-                    )
-                end
-            end
-        catch e
-            _push_log!(:warn, "Auto-reindex failed: $(sprint(showerror, e))")
-        finally
-            lock(_REINDEX_LOCK) do
-                delete!(_REINDEX_IN_PROGRESS, project_path)
-            end
-        end
-    end
-end
+_trigger_background_reindex(project_path::String, render_mode::Bool = false) =
+    render_mode || _queue_project_index!(project_path; create = false)
 
 # ── Auto-Index on Gate Connect ──────────────────────────────────────────────
 
@@ -93,7 +50,6 @@ Async function that auto-indexes a gate project on first connect.
 Only triggers for actual Julia projects (must have `Project.toml`).
 If the collection exists, does incremental sync; if not, detects project type
 and runs a full index with detected defaults.
-Uses the `_REINDEX_IN_PROGRESS` guard to prevent concurrent operations.
 """
 function _auto_index_on_connect!(project_path::String, render_mode::Bool = false)
     render_mode && return
@@ -107,17 +63,19 @@ function _auto_index_on_connect!(project_path::String, render_mode::Bool = false
     _auto_index_project!(project_path)
 end
 
+# Set once the startup index work has run, so a TUI restart (Ctrl-U) doesn't queue it again.
+const _STARTUP_INDEX_DONE = Threads.Atomic{Bool}(false)
+
 """
     _startup_index_work!(m)
 
-Index work done once per launch, after managed Qdrant has had its chance to start: an
-incremental sync (or a fresh index) of each approved project, queued for the index slots
-(see `with_index_slot`) under the same guard as gate auto-index so nothing runs twice if a
-REPL for the project also connects;
+Index work done once per process, after managed Qdrant has had its chance to start: each
+approved project that has changes is synced (or indexed fresh when it has no collection),
 then the lexical (FTS5) index is brought to parity with the vector index (no re-embedding,
 idempotent once counts match). The headless path does the latter in `_start_gate_services!`.
 """
 function _startup_index_work!(m::KaimonModel)
+    Threads.atomic_xchg!(_STARTUP_INDEX_DONE, true) && return
     for entry in m.project_entries
         entry.enabled || continue
         isdir(entry.project_path) || continue
@@ -129,28 +87,67 @@ end
 """
     _auto_index_project!(project_path::String)
 
-Core async auto-index: sync or full-index a project in the background.
-Called by gate auto-connect (with Project.toml guard) and by approved-project
-indexing at startup (no guard needed — user already approved it).
+Sync or full-index a project in the background, if it has anything to index. Called by
+gate auto-connect (with Project.toml guard) and by approved-project indexing at startup.
 """
-function _auto_index_project!(project_path::String)
-    code_indexing() || return
-    # Concurrent guard — skip if already reindexing this project
-    already_running = lock(_REINDEX_LOCK) do
-        if project_path in _REINDEX_IN_PROGRESS
-            true
-        else
-            push!(_REINDEX_IN_PROGRESS, project_path)
-            false
-        end
-    end
-    already_running && return
+_auto_index_project!(project_path::String) = _queue_project_index!(project_path; create = true)
 
+"""
+    _claim_reindex!(project_path) -> Bool
+
+Mark `project_path` as having a sync checked, queued or running. False when it already has one.
+"""
+function _claim_reindex!(project_path::String)
+    lock(_REINDEX_LOCK) do
+        project_path in _REINDEX_IN_PROGRESS && return false
+        push!(_REINDEX_IN_PROGRESS, project_path)
+        return true
+    end
+end
+
+# How many projects are checked for changes at once; each check lists files with git.
+const _INDEX_CHECKS = Base.Semaphore(4)
+
+"""
+    _index_work_pending(project_path; create) -> Bool
+
+Whether `project_path` has anything to index: no collection yet (counts only when `create`),
+or files changed or deleted since its last sync. Uses file listings and times; the
+embedding model is not called.
+"""
+function _index_work_pending(project_path::String; create::Bool)
+    Base.acquire(_INDEX_CHECKS)
+    try
+        # list_collections answers empty when Qdrant is down, which would read as "no
+        # collection" for every project.
+        QdrantClient.ping() || return false
+        col_name = String(get_project_collection_name(project_path))
+        col_name == "default" && return false
+        col_name in QdrantClient.list_collections() || return create
+        return sync_pending(project_path; collection = col_name)
+    finally
+        Base.release(_INDEX_CHECKS)
+    end
+end
+
+"""
+    _queue_project_index!(project_path; create)
+
+Check `project_path` for changes in the background and, when it has some, queue a sync for
+an index slot. With `create`, a project without a collection is indexed fresh. A project
+already checked, queued or syncing is skipped.
+"""
+function _queue_project_index!(project_path::String; create::Bool)
+    code_indexing() || return
+    (isempty(project_path) || project_path == "/") && return
+    _claim_reindex!(project_path) || return
     @async Logging.with_logger(TUILogger()) do
         try
-            with_index_slot(() -> _auto_index_now(project_path))
+            _index_work_pending(project_path; create) || return
+            name = String(get_project_collection_name(project_path))
+            with_index_slot(() -> _auto_index_now(project_path; create); name)
         catch e
-            _push_log!(:warn, "Auto-index failed: $(sprint(showerror, e))")
+            _push_log!(:warn, "Auto-index of $(basename(project_path)) failed: $(sprint(showerror, e))")
         finally
             lock(_REINDEX_LOCK) do
                 delete!(_REINDEX_IN_PROGRESS, project_path)
@@ -159,12 +156,21 @@ function _auto_index_project!(project_path::String)
     end
 end
 
-"""Sync `project_path`'s collection, or index it fresh when it has none. Runs in an index slot."""
-function _auto_index_now(project_path::String)
-    _indexing_services_ready(check_search_health()) || return
-
+"""Sync `project_path`'s collection, or index it fresh when it has none and `create` is set. Runs in an index slot."""
+function _auto_index_now(project_path::String; create::Bool = true)
     col_name = String(get_project_collection_name(project_path))
     col_name == "default" && return
+
+    # A sync with the embedder down would delete every stale file's vectors in Pass 1, then
+    # retry each chunk without ever succeeding.
+    index_progress!("checking search services")
+    health = check_search_health(; model = resolve_search_model(col_name))
+    if !_indexing_services_ready(health)
+        down = !health.qdrant_up ? "Qdrant is down" : !health.embedder_up ? "the embedder is down" :
+               "the embedding model is not available"
+        _push_log!(:warn, "Skipped indexing $col_name: $down")
+        return
+    end
 
     if col_name in QdrantClient.list_collections()
         # Collection exists → incremental sync
@@ -177,10 +183,10 @@ function _auto_index_now(project_path::String)
         if result.reindexed > 0 || result.deleted > 0
             _push_log!(
                 :info,
-                "Auto-index sync ($col_name): $(result.reindexed) reindexed, $(result.deleted) deleted",
+                "Auto-index sync ($col_name): $(result.reindexed) reindexed, $(result.deleted) deleted, $(result.chunks) chunks",
             )
         end
-    else
+    elseif create
         # Collection doesn't exist → full index. Extensions are left to
         # index_project's resolver: it honours a configured extension list and
         # otherwise uses git-aware detection, both of which beat the

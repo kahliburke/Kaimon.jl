@@ -416,6 +416,33 @@ end
         @test length(K.get_stale_files(p)) >= 2
     end
 
+    @testset "sync_pending: only new, modified or deleted files need a sync" begin
+        withenv("KAIMON_CACHE_DIR" => mktempdir(), "KAIMON_CONFIG_DIR" => mktempdir()) do
+            p = mktempdir()
+            write(joinpath(p, "Project.toml"), "name = \"Pending\"\n")
+            mkpath(joinpath(p, "src"))
+            write(joinpath(p, "src", "a.jl"), "a() = 1\n")
+            write(joinpath(p, "src", "b.jl"), "b() = 2\n")
+            _git && _init_repo(p)
+
+            files = K.project_index_files(p)
+            @test K.sync_pending(p)                       # nothing indexed yet
+            for f in files
+                K.record_indexed_file(p, f, mtime(f), 1)
+            end
+            @test !K.sync_pending(p)                      # everything current
+
+            b = joinpath(p, "src", "b.jl")
+            K.record_indexed_file(p, b, mtime(b) - 10, 1)
+            @test K.sync_pending(p)                       # modified since indexed
+            K.record_indexed_file(p, b, mtime(b), 1)
+            @test !K.sync_pending(p)
+
+            K.record_indexed_file(p, joinpath(p, "src", "gone.jl"), 0.0, 1)
+            @test K.sync_pending(p)                       # indexed file deleted
+        end
+    end
+
     @testset "sources are found across languages" begin
         p = mktempdir()
         write(joinpath(p, "Project.toml"), "name = \"Poly\"\n")

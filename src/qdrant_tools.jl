@@ -844,7 +844,7 @@ working throughout. A pause lasts until it is resumed or Kaimon restarts.""",
         elseif action != "status"
             return "Error: action must be status, pause or resume"
         end
-        return indexing_status_text()
+        return indexing_report()
     end
 )
 

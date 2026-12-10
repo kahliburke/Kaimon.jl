@@ -57,6 +57,42 @@ using Kaimon
         @test Kaimon.indexing_status().waiting == 0
     end
 
+    @testset "running syncs are listed with their phase and progress" begin
+        Kaimon._INDEX_SLOTS[] = Base.Semaphore(2)
+        gate = Channel{Nothing}(Inf)
+        reported = Channel{Nothing}(Inf)
+        t = @async Kaimon.with_index_slot(; name = "alpha") do
+            Kaimon.index_progress!("embedding"; done = 3, total = 10)
+            put!(reported, nothing)
+            take!(gate)
+        end
+        take!(reported)
+        s = Kaimon.indexing_status()
+        @test length(s.jobs) == 1
+        j = only(s.jobs)
+        @test j.name == "alpha" && j.done == 3 && j.total == 10
+        @test Kaimon.index_job_phase(j) == "embedding 3/10 files"
+        report = Kaimon.indexing_report(s)
+        @test occursin("alpha: embedding 3/10 files", report)
+        @test occursin("alpha", Kaimon.qdrant_indexing_tool.handler(Dict{String,Any}()))
+        put!(gate, nothing)
+        wait(t)
+        @test isempty(Kaimon.indexing_status().jobs)
+        Kaimon.index_progress!("outside a slot")    # no sync to update: does nothing
+        @test Kaimon._elapsed_label(45) == "45s"
+        @test Kaimon._elapsed_label(130) == "2m10s"
+        @test Kaimon._elapsed_label(3900) == "1h05m"
+    end
+
+    @testset "a project is queued once until its sync ends" begin
+        p = "/tmp/kaimon-claim-test-$(getpid())"
+        @test Kaimon._claim_reindex!(p)
+        @test !Kaimon._claim_reindex!(p)
+        lock(() -> delete!(Kaimon._REINDEX_IN_PROGRESS, p), Kaimon._REINDEX_LOCK)
+        @test Kaimon._claim_reindex!(p)
+        lock(() -> delete!(Kaimon._REINDEX_IN_PROGRESS, p), Kaimon._REINDEX_LOCK)
+    end
+
     @testset "qdrant_indexing pauses, and index requests are refused while paused" begin
         call(args) = Kaimon.qdrant_indexing_tool.handler(args)
         @test occursin("Indexing paused", call(Dict("action" => "pause")))
