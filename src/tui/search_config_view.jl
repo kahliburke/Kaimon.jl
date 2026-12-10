@@ -182,7 +182,7 @@ function _view_search_config(m::KaimonModel, area::Rect, buf::Buffer)
     if isempty(m.search_config_remove_confirm)
         _write_spans!(buf, x, hint_y + 1, [
             ("+/-", tstyle(:accent)), (" results  ", tstyle(:text_dim)),
-            ("q/Q", tstyle(:accent)), (" quiet  ", tstyle(:text_dim)),
+            ("d/D", tstyle(:accent)), (" delay  ", tstyle(:text_dim)),
             ("w/W", tstyle(:accent)), (" max wait  ", tstyle(:text_dim)),
             ("x", tstyle(:accent)), (" remove model  ", tstyle(:text_dim)),
             ("Esc", tstyle(:accent)), (" close", tstyle(:text_dim)),

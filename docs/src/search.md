@@ -264,7 +264,7 @@ A session tells Kaimon when its files change, and Kaimon reindexes that project 
 have been quiet for 30 seconds, so a burst of edits costs one sync instead of one per save. While
 edits continue without a pause, a change waits at most 5 minutes before it is indexed.
 
-Set both in the Search Config panel (`o` on the Search tab): `q`/`Q` lengthens or shortens the
+Set both in the Search Config panel (`o` on the Search tab): `d`/`D` lengthens or shortens the
 quiet period, `w`/`W` the maximum wait. They are saved in `~/.config/kaimon/search.json`:
 
 ```json
