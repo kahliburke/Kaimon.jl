@@ -2,7 +2,7 @@
 
 Release notes for Kaimon and KaimonGate (`lib/KaimonGate`), newest first. Each entry is also published on the GitHub release for its tag.
 
-## Kaimon 2.19.0 (unreleased)
+## Kaimon 2.19.0 (2026-12-10)
 
 [Diff since v2.18.0](https://github.com/kahliburke/Kaimon.jl/compare/v2.18.0...v2.19.0)
 
