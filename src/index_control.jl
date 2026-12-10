@@ -114,3 +114,92 @@ function indexing_status_text(s = indexing_status())
             "Indexing $(s.active) of up to $(s.concurrency) projects$queue."
     end
 end
+
+# ── Reindex after file changes: quiet period and maximum wait ────────────────
+# A session reports each save. Its project is reindexed once its files have been quiet for
+# `quiet` seconds, or `max_wait` seconds after the first unsynced change when edits never stop
+# (0: no cap). Kept in search.json under "auto_reindex"; the environment variables override it.
+# Cached because the TUI checks it every frame; `set_reindex_timing!` updates both.
+
+const REINDEX_QUIET_DEFAULT = 30
+const REINDEX_MAX_WAIT_DEFAULT = 300
+const REINDEX_QUIET_STEPS = [5, 10, 15, 30, 60, 120, 300]
+const REINDEX_MAX_WAIT_STEPS = [60, 120, 300, 600, 1800, 0]   # 0 = no cap
+const _REINDEX_TIMING = Ref{Union{Nothing,@NamedTuple{quiet::Int, max_wait::Int}}}(nothing)
+
+_reindex_quiet_env() = !isempty(strip(get(ENV, "KAIMON_REINDEX_QUIET", "")))
+_reindex_max_wait_env() = !isempty(strip(get(ENV, "KAIMON_REINDEX_MAX_WAIT", "")))
+
+function _load_reindex_timing()
+    quiet = _setting_int(search_setting("auto_reindex", "quiet_seconds", "KAIMON_REINDEX_QUIET",
+                                        REINDEX_QUIET_DEFAULT), REINDEX_QUIET_DEFAULT)
+    max_wait = _setting_int(search_setting("auto_reindex", "max_wait_seconds", "KAIMON_REINDEX_MAX_WAIT",
+                                           REINDEX_MAX_WAIT_DEFAULT), REINDEX_MAX_WAIT_DEFAULT)
+    return (quiet = max(1, quiet), max_wait = max(0, max_wait))
+end
+
+"""
+    reindex_timing() -> (quiet, max_wait)
+
+Seconds without a file change before a project is reindexed (`auto_reindex.quiet_seconds`,
+`KAIMON_REINDEX_QUIET`, default 30), and the longest a change waits while edits continue
+(`auto_reindex.max_wait_seconds`, `KAIMON_REINDEX_MAX_WAIT`, default 300; 0 for no cap).
+"""
+function reindex_timing()
+    t = _REINDEX_TIMING[]
+    t === nothing || return t
+    return _REINDEX_TIMING[] = _load_reindex_timing()
+end
+
+"""Read the reindex timing again from search.json and the environment."""
+reload_reindex_timing!() = (_REINDEX_TIMING[] = _load_reindex_timing())
+
+"""
+    set_reindex_timing!(; quiet, max_wait)
+
+Save the given values to search.json and use them from now on. A value whose environment variable
+is set is saved but the environment still decides it.
+"""
+function set_reindex_timing!(; quiet::Union{Int,Nothing} = nothing, max_wait::Union{Int,Nothing} = nothing)
+    config = load_search_config()
+    sec = get(config, "auto_reindex", nothing)
+    sec isa AbstractDict || (sec = Dict{String,Any}())
+    quiet === nothing || (sec["quiet_seconds"] = max(1, quiet))
+    max_wait === nothing || (sec["max_wait_seconds"] = max(0, max_wait))
+    config["auto_reindex"] = sec
+    save_search_config(config)
+    return reload_reindex_timing!()
+end
+
+"""
+    reindex_due(now_t, last_change, first_change; quiet, max_wait) -> Bool
+
+Whether a project with unsynced changes should be reindexed now.
+"""
+reindex_due(now_t::Real, last_change::Real, first_change::Real; quiet::Real, max_wait::Real) =
+    now_t - last_change >= quiet || (max_wait > 0 && now_t - first_change >= max_wait)
+
+"""
+    _step_setting(steps, current, dir) -> Int
+
+The next value in `steps` after `current` (`dir = 1`) or before it (`dir = -1`), wrapping at
+the ends. A `current` that isn't a step moves to the nearest step in that direction. `0` in the
+steps means "off" and sorts last.
+"""
+function _step_setting(steps::Vector{Int}, current::Int, dir::Int)
+    key(v) = v == 0 ? typemax(Int) : v
+    i = findfirst(==(current), steps)
+    if i === nothing
+        k = key(current)
+        i = dir > 0 ? findfirst(v -> key(v) > k, steps) : findlast(v -> key(v) < k, steps)
+        return steps[something(i, dir > 0 ? 1 : length(steps))]
+    end
+    return steps[mod1(i + dir, length(steps))]
+end
+
+"""Seconds as a short label: `45s`, `5m`, `90s`, `off` for 0."""
+function _duration_label(s::Int)
+    s == 0 && return "off"
+    s >= 60 && s % 60 == 0 && return "$(s ÷ 60)m"
+    return "$(s)s"
+end

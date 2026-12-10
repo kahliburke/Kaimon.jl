@@ -160,7 +160,7 @@ When a Julia REPL gate connects to Kaimon, the server automatically indexes its 
 - If no collection exists yet, Kaimon runs a full index.
 - If a collection already exists, Kaimon runs an incremental sync to pick up any changed files.
 
-File-change notifications from the gate trigger incremental re-indexing automatically, with a 5-second debounce to batch rapid edits.
+File-change notifications from the gate trigger incremental re-indexing automatically once edits settle; see [Reindexing after edits](@ref reindex-timing).
 
 ### Backfilling the Lexical Index
 
@@ -257,6 +257,23 @@ From the Collection Manager you can:
 ### Stale Files
 
 The stale count shows how many files have been modified since the last indexing run. A stale collection will return outdated results for changed code. Use reindex (from the Collection Manager or `qdrant_sync_index`) to bring it up to date.
+
+## [Reindexing after edits](@id reindex-timing)
+
+A session tells Kaimon when its files change, and Kaimon reindexes that project once the files
+have been quiet for 30 seconds, so a burst of edits costs one sync instead of one per save. While
+edits continue without a pause, a change waits at most 5 minutes before it is indexed.
+
+Set both in the Search Config panel (`o` on the Search tab): `q`/`Q` lengthens or shortens the
+quiet period, `w`/`W` the maximum wait. They are saved in `~/.config/kaimon/search.json`:
+
+```json
+"auto_reindex": { "quiet_seconds": 30, "max_wait_seconds": 300 }
+```
+
+`max_wait_seconds = 0` waits for a quiet period however long the edits run. The environment
+variables `KAIMON_REINDEX_QUIET` and `KAIMON_REINDEX_MAX_WAIT` override the file. A change made to
+the file by hand applies after Kaimon restarts.
 
 ## [Pausing indexing](@id index-pause)
 

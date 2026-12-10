@@ -325,6 +325,8 @@ that is nearly always a typo in a tool name.
 | `KAIMON_CODE_INDEX` | all | `0`: no automatic code indexing, and no FTS catch-up or pruning over the shared Qdrant. |
 | `KAIMON_INDEX_CONCURRENCY` | all | Projects that may index at once (default `2`). See [Pausing indexing](@ref index-pause). |
 | `KAIMON_INDEX_PAUSED` | all | `1`: start with indexing paused. Resume from the Search tab or with `qdrant_indexing`. |
+| `KAIMON_REINDEX_QUIET` | all | Seconds without a file change before a session's project is reindexed (default `30`). Overrides `auto_reindex.quiet_seconds` in `search.json`. See [Reindexing after edits](@ref reindex-timing). |
+| `KAIMON_REINDEX_MAX_WAIT` | all | Longest a change waits to be indexed while edits continue (default `300`; `0` for no limit). Overrides `auto_reindex.max_wait_seconds`. |
 | `KAIMON_AGENT_SESSIONS` | all | `shared` or `private`. Overrides the `agent_sessions` preference. |
 | `KAIMON_PRINT_STRIP` | all | `off`, `moderate` or `high`. Overrides the `print_strip` preference. See [Print Stripping](@ref print-strip). |
 | `KAIMON_TEST_PROMOTE_AFTER` | all | Seconds a test run may hold the foreground before `run_tests` backgrounds it (default `30`). `0` never backgrounds. |

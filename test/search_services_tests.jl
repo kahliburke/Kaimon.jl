@@ -17,6 +17,52 @@ function _with_search_config(f, cfg::AbstractDict)
 end
 
 @testset "Search services" begin
+    @testset "reindex timing: environment, then search.json, then default" begin
+        noenv = ("KAIMON_REINDEX_QUIET" => nothing, "KAIMON_REINDEX_MAX_WAIT" => nothing)
+        try
+            _with_search_config(Dict()) do
+                withenv(noenv...) do
+                    @test KS.reload_reindex_timing!() == (quiet = 30, max_wait = 300)
+                end
+            end
+            _with_search_config(Dict("auto_reindex" => Dict("quiet_seconds" => 60, "max_wait_seconds" => 0))) do
+                withenv(noenv...) do
+                    @test KS.reload_reindex_timing!() == (quiet = 60, max_wait = 0)
+                    # Saving keeps the rest of search.json and is read back on the next load.
+                    @test KS.set_reindex_timing!(quiet = 15) == (quiet = 15, max_wait = 0)
+                    cfg = KS.load_search_config()
+                    @test cfg["auto_reindex"]["quiet_seconds"] == 15
+                    @test cfg["auto_reindex"]["max_wait_seconds"] == 0
+                    @test KS.reload_reindex_timing!() == (quiet = 15, max_wait = 0)
+                end
+                withenv("KAIMON_REINDEX_QUIET" => "7", "KAIMON_REINDEX_MAX_WAIT" => "-5") do
+                    @test KS.reload_reindex_timing!() == (quiet = 7, max_wait = 0)
+                    @test KS._reindex_quiet_env()
+                end
+            end
+        finally
+            KS.reload_reindex_timing!()
+        end
+
+        # Quiet long enough, or the oldest change waited the maximum; 0 is no maximum.
+        @test KS.reindex_due(100, 70, 10; quiet = 30, max_wait = 300)
+        @test !KS.reindex_due(100, 90, 10; quiet = 30, max_wait = 300)
+        @test KS.reindex_due(400, 395, 100; quiet = 30, max_wait = 300)
+        @test !KS.reindex_due(10_000, 9_995, 0; quiet = 30, max_wait = 0)
+
+        steps = KS.REINDEX_MAX_WAIT_STEPS
+        @test KS._step_setting(steps, 300, 1) == 600
+        @test KS._step_setting(steps, 300, -1) == 120
+        @test KS._step_setting(steps, 0, 1) == 60          # off wraps to the shortest
+        @test KS._step_setting(steps, 60, -1) == 0
+        @test KS._step_setting(steps, 200, 1) == 300       # off-step values move to a neighbour
+        @test KS._step_setting(steps, 200, -1) == 120
+        @test KS._step_setting(KS.REINDEX_QUIET_STEPS, 1000, 1) == 5
+        @test KS._duration_label(300) == "5m"
+        @test KS._duration_label(90) == "90s"
+        @test KS._duration_label(0) == "off"
+    end
+
     @testset "settings: environment, then search.json, then default" begin
         _with_search_config(Dict("qdrant" => Dict("port" => 6400, "url" => ""),
                                  "embedding" => Dict("backend" => "llamacpp"))) do

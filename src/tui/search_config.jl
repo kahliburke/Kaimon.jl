@@ -553,6 +553,24 @@ function _remove_selected_model!(m::KaimonModel)
     end
 end
 
+"""
+Step the reindex quiet period (`q` up, `Q` down) or maximum wait (`w` up, `W` down) through
+its presets and save it to search.json.
+"""
+function _step_reindex_timing!(c::Char)
+    dir = isuppercase(c) ? -1 : 1
+    t = reindex_timing()
+    try
+        if lowercase(c) == 'q'
+            set_reindex_timing!(quiet = _step_setting(REINDEX_QUIET_STEPS, t.quiet, dir))
+        else
+            set_reindex_timing!(max_wait = _step_setting(REINDEX_MAX_WAIT_STEPS, t.max_wait, dir))
+        end
+    catch e
+        _push_log!(:warn, "Could not save the reindex timing: $(sprint(showerror, e))")
+    end
+end
+
 """Handle key input inside the search config panel."""
 function _handle_search_config_key!(m::KaimonModel, evt::KeyEvent)
     n_models = length(m.search_config_models)
@@ -621,6 +639,8 @@ function _handle_search_config_key!(m::KaimonModel, evt::KeyEvent)
                 else
                     _set_embedding_backend!(m, m.search_embedding_backend === :llamacpp ? :ollama : :llamacpp)
                 end
+            elseif evt.char in ('q', 'Q', 'w', 'W')
+                _step_reindex_timing!(evt.char)
             elseif evt.char == '+' || evt.char == '='
                 m.search_result_count = min(50, m.search_result_count + 1)
             elseif evt.char == '-'

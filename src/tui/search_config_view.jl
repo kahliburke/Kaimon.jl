@@ -8,7 +8,7 @@ function _view_search_config(m::KaimonModel, area::Rect, buf::Buffer)
     _dim_area!(buf, area)
 
     n_models = length(m.search_config_models)
-    h = min(n_models + 14, area.height - 2)
+    h = min(n_models + 15, area.height - 2)
     w = min(round(Int, area.width * 0.8), area.width - 4)
     rect = center(area, w, h)
 
@@ -55,6 +55,7 @@ function _view_search_config(m::KaimonModel, area::Rect, buf::Buffer)
             Fixed(col_info_h),           # collection info
             Fixed(1),                    # blank
             Fixed(1),                    # results per search
+            Fixed(1),                    # reindex timing
             Fixed(1),                    # blank
             Fixed(2),                    # key hints
         ]),
@@ -158,8 +159,21 @@ function _view_search_config(m::KaimonModel, area::Rect, buf::Buffer)
         ("$(m.search_result_count)", tstyle(:accent)),
     ])
 
-    # ── Section 8: Key hints ──
-    hint_y = regions[8].y
+    # ── Section 7: Reindex after file changes ──
+    (; quiet, max_wait) = reindex_timing()
+    _write_spans!(buf, x, regions[7].y, [
+        ("Reindex ", tstyle(:text)),
+        (_duration_label(quiet), tstyle(:accent)),
+        (_reindex_quiet_env() ? " (KAIMON_REINDEX_QUIET)" : "", tstyle(:text_dim)),
+        (" after the last edit, ", tstyle(:text)),
+        (max_wait == 0 ? "no maximum wait" : "at most ", tstyle(max_wait == 0 ? :accent : :text)),
+        (max_wait == 0 ? "" : _duration_label(max_wait), tstyle(:accent)),
+        (max_wait == 0 ? "" : " after the first", tstyle(:text)),
+        (_reindex_max_wait_env() ? " (KAIMON_REINDEX_MAX_WAIT)" : "", tstyle(:text_dim)),
+    ])
+
+    # ── Section 9: Key hints ──
+    hint_y = regions[9].y
     _write_spans!(buf, x, hint_y, [
         ("↑↓", tstyle(:accent)), (" navigate  ", tstyle(:text_dim)),
         ("Enter", tstyle(:accent)), (" select  ", tstyle(:text_dim)),
@@ -168,6 +182,8 @@ function _view_search_config(m::KaimonModel, area::Rect, buf::Buffer)
     if isempty(m.search_config_remove_confirm)
         _write_spans!(buf, x, hint_y + 1, [
             ("+/-", tstyle(:accent)), (" results  ", tstyle(:text_dim)),
+            ("q/Q", tstyle(:accent)), (" quiet  ", tstyle(:text_dim)),
+            ("w/W", tstyle(:accent)), (" max wait  ", tstyle(:text_dim)),
             ("x", tstyle(:accent)), (" remove model  ", tstyle(:text_dim)),
             ("Esc", tstyle(:accent)), (" close", tstyle(:text_dim)),
         ])
