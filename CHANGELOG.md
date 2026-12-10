@@ -2,6 +2,16 @@
 
 Release notes for Kaimon and KaimonGate (`lib/KaimonGate`), newest first. Each entry is also published on the GitHub release for its tag.
 
+## Kaimon 2.19.0 (unreleased)
+
+[Diff since v2.18.0](https://github.com/kahliburke/Kaimon.jl/compare/v2.18.0...v2.19.0)
+
+**New:**
+- **Reindex after edits settle.** A project is reindexed once its files have been quiet for 30 seconds (was 5), and while edits continue without a pause a change waits at most 5 minutes (was 30 seconds), so an agent editing quickly no longer keeps the indexer busy. Set both in the Search Config panel (`d`/`D`, `w`/`W`), in `search.json` under `auto_reindex` (`quiet_seconds`, `max_wait_seconds`; 0 for no maximum), or with `KAIMON_REINDEX_QUIET` and `KAIMON_REINDEX_MAX_WAIT`.
+
+**Fixes:**
+- `run_tests` reads ReTest summaries that include time and allocation columns, and reports their pass and fail counts.
+
 ## Kaimon 2.18.0 (2026-12-05)
 
 [Diff since v2.17.0](https://github.com/kahliburke/Kaimon.jl/compare/v2.17.0...v2.18.0)
