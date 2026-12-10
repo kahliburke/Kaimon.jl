@@ -539,18 +539,20 @@ end
 """
     split_to_fit(chunk::Dict, max_length::Int, depth::Int=0) -> Vector{Dict}
 
-Recursively split a chunk by lines until each piece is within `max_length` characters —
-the **size**-based half of `split_chunk_recursive`, with no embedding. Pure and
+Recursively split a chunk by lines until each piece is within `max_length` characters,
+with no embedding. Pure and
 deterministic: the same chunk + `max_length` always yields the same pieces (same
 `"(part N)"` names and line spans), so the lexical (FTS) and embedding passes derive an
 identical chunk set — and identical deterministic point IDs — independently.
 
 A within-size chunk returns `[chunk]`; an unsplittable oversized chunk (single line, or
-past the recursion guard) is truncated to `max_length` rather than dropped.
+past the recursion guard) is truncated to `max_length` rather than dropped. Pieces that are
+only whitespace are left out: there is nothing in them to search or embed.
 """
 function split_to_fit(chunk::Dict, max_length::Int, depth::Int=0)
     text = chunk["text"]
 
+    depth > 0 && isempty(strip(text)) && return Dict[]
     if length(text) <= max_length
         return Dict[chunk]
     end
@@ -565,17 +567,17 @@ function split_to_fit(chunk::Dict, max_length::Int, depth::Int=0)
     mid = div(length(lines), 2)
     first_half_text = join(lines[1:mid], '\n')
     second_half_text = join(lines[mid+1:end], '\n')
-    start_line = chunk["start_line"]
-    mid_line = start_line + mid
+    # The first half is lines[1:mid], so it ends on line start_line + mid - 1.
+    second_start = chunk["start_line"] + mid
 
     chunk1 = merge(chunk, Dict(
         "text" => first_half_text,
-        "end_line" => mid_line,
+        "end_line" => second_start - 1,
         "name" => chunk["name"] * " (part 1)",
     ))
     chunk2 = merge(chunk, Dict(
         "text" => second_half_text,
-        "start_line" => mid_line + 1,
+        "start_line" => second_start,
         "name" => chunk["name"] * " (part 2)",
     ))
 
@@ -584,74 +586,3 @@ function split_to_fit(chunk::Dict, max_length::Int, depth::Int=0)
     append!(results, split_to_fit(chunk2, max_length, depth + 1))
     return results
 end
-
-"""
-    split_chunk_recursive(chunk::Dict, max_length::Int, model::String) -> Vector{Dict}
-
-Recursively split a chunk if it's too large or fails to embed.
-Returns a vector of successfully embedded sub-chunks with their embeddings.
-"""
-function split_chunk_recursive(chunk::Dict, max_length::Int, model::String, depth::Int=0)
-    text = chunk["text"]
-
-    # Limit recursion depth to prevent infinite loops
-    if depth > 10
-        with_index_logger(() -> @warn "Maximum recursion depth reached for chunk splitting" file = chunk["file"] start_line = chunk["start_line"])
-        return Dict[]
-    end
-
-    # Try to embed the chunk as-is if it's within size limit
-    if length(text) <= max_length
-        embedding = get_embedding(text; model=model)
-        if !isempty(embedding)
-            # Success - return chunk with embedding
-            return [merge(chunk, Dict("embedding" => embedding, "text" => text))]
-        end
-        # Embedding failed even though text is small enough - try splitting anyway
-    end
-
-    # Text is too large or embedding failed - split in half by lines
-    lines = split(text, '\n')
-    if length(lines) <= 1
-        # Can't split further - just truncate
-        with_index_logger(() -> @warn "Cannot split chunk further, truncating" file = chunk["file"] start_line = chunk["start_line"] original_length = length(text))
-        truncated = first(text, max_length)
-        embedding = get_embedding(truncated; model=model)
-        if !isempty(embedding)
-            return [merge(chunk, Dict("embedding" => embedding, "text" => truncated))]
-        else
-            return Dict[]
-        end
-    end
-
-    # Split into two halves
-    mid = div(length(lines), 2)
-    first_half_text = join(lines[1:mid], '\n')
-    second_half_text = join(lines[mid+1:end], '\n')
-
-    # Calculate approximate line numbers for each half
-    start_line = chunk["start_line"]
-    end_line = chunk["end_line"]
-    mid_line = start_line + mid
-
-    # Create sub-chunks
-    chunk1 = merge(chunk, Dict(
-        "text" => first_half_text,
-        "end_line" => mid_line,
-        "name" => chunk["name"] * " (part 1)"
-    ))
-
-    chunk2 = merge(chunk, Dict(
-        "text" => second_half_text,
-        "start_line" => mid_line + 1,
-        "name" => chunk["name"] * " (part 2)"
-    ))
-
-    # Recursively process each half
-    results = Dict[]
-    append!(results, split_chunk_recursive(chunk1, max_length, model, depth + 1))
-    append!(results, split_chunk_recursive(chunk2, max_length, model, depth + 1))
-
-    return results
-end
-

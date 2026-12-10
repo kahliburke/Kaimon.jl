@@ -56,10 +56,13 @@ function _prepare_file_chunks(file_path::String, collection::String, max_length:
     end
     isempty(chunks) && return Tuple{Dict,String}[]
     prepared = Tuple{Dict,String}[]
+    seen = Set{String}()
     for chunk in chunks
         isempty(strip(chunk["text"])) && continue
         for sub in split_to_fit(chunk, max_length)
-            push!(prepared, (sub, _chunk_point_id(collection, sub)))
+            # Overlapping windows can split into the same piece; keep one.
+            pid = _chunk_point_id(collection, sub)
+            pid in seen || (push!(seen, pid); push!(prepared, (sub, pid)))
         end
     end
     return prepared

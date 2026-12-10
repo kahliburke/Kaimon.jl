@@ -270,6 +270,16 @@ end
         @test all(p -> p["start_line"] >= 1 && p["end_line"] <= 9, parts)
         @test any(p -> occursin("part", p["name"]), parts)
     end
+    @testset "halves cover their own lines, and blank pieces are left out" begin
+        # Lines 10-14: a short line, a long one, then blank lines.
+        c = mk(join(["head", "y"^50, "", "", ""], "\n"); sl = 10, el = 14)
+        parts = Kaimon.split_to_fit(c, 20)
+        @test all(p -> !isempty(strip(p["text"])), parts)
+        @test all(p -> p["start_line"] <= p["end_line"], parts)
+        @test [(p["start_line"], p["end_line"]) for p in parts] == [(10, 10), (11, 11)]
+        @test parts[1]["text"] == "head"
+        @test parts[2]["text"] == "y"^20
+    end
     @testset "unsplittable single line is truncated, not dropped" begin
         c = mk("x"^100)  # one line, no newlines
         parts = Kaimon.split_to_fit(c, 10)
