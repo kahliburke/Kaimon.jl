@@ -251,14 +251,14 @@ function _is_dimension_mismatch(err::String)
            (contains(err_lower, "400") && contains(err_lower, "vector"))
 end
 
-"""Delete the currently selected collection from Qdrant."""
+"""Delete the currently selected collection and turn off automatic indexing of its project."""
 function _delete_search_collection!(m::KaimonModel)
     isempty(m.search_collections) && return
     sel = clamp(m.search_selected_collection, 1, length(m.search_collections))
     col_name = m.search_collections[sel]
     _set_search_status!("Deleting '$col_name'...")
     spawn_task!(m._task_queue, :search_delete_collection) do
-        ok = QdrantClient.delete_collection(col_name)
+        ok = delete_project_index!(col_name)
         (name = col_name, success = ok)
     end
 end

@@ -135,11 +135,13 @@ end
 
 Check `project_path` for changes in the background and, when it has some, queue a sync for
 an index slot. With `create`, a project without a collection is indexed fresh. A project
-already checked, queued or syncing is skipped.
+already checked, queued or syncing is skipped, and so is one whose collection was deleted
+(`auto_index_enabled`).
 """
 function _queue_project_index!(project_path::String; create::Bool)
     code_indexing() || return
     (isempty(project_path) || project_path == "/") && return
+    auto_index_enabled(project_path) || return
     _claim_reindex!(project_path) || return
     @async Logging.with_logger(TUILogger()) do
         try

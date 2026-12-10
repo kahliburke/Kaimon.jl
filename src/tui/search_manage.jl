@@ -63,7 +63,8 @@ function _open_search_manage!(m::KaimonModel)
     for (path, config) in get(registry, "projects", Dict())
         source = get(config, "source", "")
         col = get(config, "collection", "")
-        if source == "manual" && !isempty(col) && col ∉ seen_collections
+        if source == "manual" && get(config, "auto_index", true) !== false &&
+           !isempty(col) && col ∉ seen_collections
             push!(
                 entries,
                 (
@@ -654,26 +655,11 @@ function _manage_delete_collection!(m::KaimonModel, entry)
     is_external = entry.status == :external
     spawn_task!(m._task_queue, :search_manage_op) do
         try
-            # Try to delete the Qdrant collection (may not exist yet for external projects)
-            ok = try
-                QdrantClient.delete_collection(col)
-            catch
-                # Collection may not exist — that's fine for external projects
-                is_external
-            end
-            # Always unregister manually-added external projects from the registry
-            if is_external && !isempty(proj_path)
-                unregister_project!(proj_path)
-            end
+            # An external project may not have a collection yet; deleting it still turns off
+            # its indexing, which also takes it off this list.
+            ok = delete_project_index!(col; project_path = proj_path)
             (op = :delete, collection = col, success = ok || is_external, msg = "Deleted")
         catch e
-            # Still try to unregister even if something else failed
-            if is_external && !isempty(proj_path)
-                try
-                    unregister_project!(proj_path)
-                catch
-                end
-            end
             (op = :delete, collection = col, success = false, msg = sprint(showerror, e))
         end
     end

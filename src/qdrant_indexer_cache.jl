@@ -119,6 +119,59 @@ function unregister_project!(path::String)
 end
 
 """
+    delete_project_index!(collection; project_path = "") -> Bool
+
+Remove everything indexed for `collection`: the Qdrant collection, its lexical rows, its
+recorded embedding model and the per-file index state of each project that uses it. Each of
+those projects keeps its search.json entry with `auto_index = false`, so startup, session
+connects and file changes leave it unindexed; indexing it on request turns `auto_index` back
+on (`register_project!`). Returns whether Qdrant deleted the collection.
+"""
+function delete_project_index!(collection::AbstractString; project_path::AbstractString = "")
+    col = String(collection)
+    ok = try
+        QdrantClient.delete_collection(col)
+    catch
+        false
+    end
+    try
+        FtsIndex.clear_collection!(col)
+    catch e
+        @warn "Could not clear the lexical index" collection = col exception = e
+    end
+
+    config = load_search_config()
+    models = get(config, "collection_models", nothing)
+    models isa AbstractDict && delete!(models, col)
+    projects = get!(() -> Dict{String,Any}(), config, "projects")
+    paths = Set{String}()
+    isempty(project_path) || push!(paths, abspath(project_path))
+    for (p, entry) in projects
+        entry isa AbstractDict && get(entry, "collection", "") == col && push!(paths, p)
+    end
+    for p in paths
+        entry = get!(() -> Dict{String,Any}("collection" => col), projects, p)
+        entry["auto_index"] = false
+    end
+    save_search_config(config)
+
+    cache = _load_index_cache()
+    cached = filter(p -> haskey(cache["projects"], p), paths)
+    if !isempty(cached)
+        foreach(p -> delete!(cache["projects"], p), cached)
+        _save_index_cache(cache)
+    end
+    return ok
+end
+
+"""Whether `path` is indexed automatically (at startup, on session connect, after edits).
+Off once its collection is deleted, until it is indexed again on request."""
+function auto_index_enabled(path::AbstractString)
+    cfg = get_project_config(String(path))
+    return cfg === nothing || get(cfg, "auto_index", true) !== false
+end
+
+"""
     get_project_config(path::String) -> Union{Dict, Nothing}
 
 Look up a project's config by absolute path from the search config.

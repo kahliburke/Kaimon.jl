@@ -251,7 +251,7 @@ Press `m` to open the Collection Manager overlay. This shows all indexed project
 From the Collection Manager you can:
 
 - **Reindex** a collection — re-index all stale files in the background.
-- **Delete** a collection — remove it from Qdrant entirely.
+- **Delete** a collection: remove its vectors, its lexical index and its index records. The project is then left out of automatic indexing (at startup, when a session connects, and after edits), which `search.json` records as `"auto_index": false` in the project's entry. Indexing the project again from the Collection Manager or with `qdrant_index_project` turns automatic indexing back on.
 - **Add an external project** — index a project that is not currently connected as a gate session. Enter the project path, optionally adjust the source directories and file extensions, then confirm.
 
 ### Stale Files

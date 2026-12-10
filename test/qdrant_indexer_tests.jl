@@ -453,6 +453,35 @@ end
         end
     end
 
+    @testset "a deleted collection stays off until it is indexed again" begin
+        withenv("KAIMON_CACHE_DIR" => mktempdir(), "KAIMON_CONFIG_DIR" => mktempdir()) do
+            p = mktempdir()
+            write(joinpath(p, "Project.toml"), "name = \"Dropped\"\n")
+            mkpath(joinpath(p, "src")); write(joinpath(p, "src", "a.jl"), "a() = 1\n")
+            col = "kaimon-delete-test-$(getpid())"
+            K.register_project!(p; collection = col, dirs = ["src"], source = "manual")
+            K.set_collection_model!(col, "qwen3-embedding:0.6b")
+            f = joinpath(p, "src", "a.jl")
+            K.record_indexed_file(p, f, mtime(f), 1)
+            @test K.auto_index_enabled(p)
+
+            K.delete_project_index!(col)
+            @test !K.auto_index_enabled(p)
+            @test K.get_collection_model(col) === nothing
+            @test isempty(K.load_index_state(p)["files"])
+            @test K.get_project_config(p)["dirs"] == ["src"]   # its settings are kept
+
+            # A session's project with no search.json entry gets one that records the opt-out.
+            q = mktempdir()
+            K.delete_project_index!("kaimon-delete-test-q-$(getpid())"; project_path = q)
+            @test !K.auto_index_enabled(q)
+            @test K.auto_index_enabled(mktempdir())          # unknown projects index as before
+
+            K.register_project!(p; collection = col)          # what index_project does
+            @test K.auto_index_enabled(p)
+        end
+    end
+
     @testset "sources are found across languages" begin
         p = mktempdir()
         write(joinpath(p, "Project.toml"), "name = \"Poly\"\n")
