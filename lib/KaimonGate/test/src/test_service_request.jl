@@ -4,7 +4,7 @@
 using Test
 using KaimonGate
 
-const GATE_DIR = dirname(dirname(pathof(KaimonGate)))
+include("child_julia.jl")
 
 @testset "call_tool answers, or reports an unreachable service endpoint promptly" begin
     script = raw"""
@@ -44,7 +44,7 @@ const GATE_DIR = dirname(dirname(pathof(KaimonGate)))
     """
     env = copy(ENV)
     env["XDG_CACHE_HOME"] = mktempdir(Sys.iswindows() ? tempdir() : "/tmp")
-    cmd = Cmd(`$(joinpath(Sys.BINDIR, "julia")) --project=$GATE_DIR -t 2 --startup-file=no -e $script`; env)
+    cmd = Cmd(`$(child_julia()) -t 2 -e $script`; env)
     out = read(pipeline(cmd; stderr = devnull), String)
     absent = match(r"ABSENT ([\d.]+) (true|false)", out)
     @test absent !== nothing

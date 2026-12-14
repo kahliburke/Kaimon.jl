@@ -5,7 +5,7 @@ using Test
 using KaimonGate
 
 const KG = KaimonGate
-const GATE_DIR = dirname(dirname(pathof(KaimonGate)))
+include("child_julia.jl")
 
 @testset "A setting is read from the environment when the package loads" begin
     r = KG._env_setting("KAIMON_TEST_ENV_SETTING", 3, Function[])
@@ -32,6 +32,6 @@ end
     env["KAIMON_GATE_STREAM_SUBPOLL"] = "0.125"
     code = "using KaimonGate; print(KaimonGate._SERVICE_TCP_PORT[], ' ', " *
            "KaimonGate._GATE_MAX_DEFERRED[], ' ', KaimonGate._STREAM_SUBPOLL_INTERVAL[])"
-    out = read(Cmd(`$(joinpath(Sys.BINDIR, "julia")) --project=$GATE_DIR --startup-file=no -e $code`; env), String)
+    out = read(Cmd(`$(child_julia()) -e $code`; env), String)
     @test out == "12345 7 0.125"
 end
