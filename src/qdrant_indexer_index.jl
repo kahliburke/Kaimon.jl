@@ -101,6 +101,110 @@ covers its collection, file, span and text, so a stored point with this model is
 _needs_embedding(prepared::Vector{Tuple{Dict,String}}, have::AbstractDict, model::AbstractString) =
     Tuple{Dict,String}[(c, pid) for (c, pid) in prepared if get(have, pid, nothing) != model]
 
+"Characters of a chunk's text kept in its point payload."
+const _PAYLOAD_TEXT_CHARS = 2000
+
+"Hash of the exact text a vector was computed from."
+_text_hash(text::AbstractString) = bytes2hex(sha1(text))
+
+"""
+The hash of the text a stored point's vector was computed from, or `nothing` when it can't be
+known. Points written before `text_hash` was recorded only carry the first
+`_PAYLOAD_TEXT_CHARS` characters of their text, which is the whole text only when shorter.
+"""
+function _stored_text_hash(payload::AbstractDict)
+    h = get(payload, "text_hash", nothing)
+    h isa AbstractString && return String(h)
+    t = get(payload, "text", nothing)
+    return t isa AbstractString && length(t) < _PAYLOAD_TEXT_CHARS ? _text_hash(t) : nothing
+end
+
+"The Qdrant payload stored with a chunk's vector."
+function _chunk_payload(chunk::AbstractDict; collection::AbstractString,
+                        project_path::AbstractString, embedding_model::AbstractString)
+    payload = Dict{String,Any}(
+        "file" => chunk["file"],
+        "start_line" => chunk["start_line"],
+        "end_line" => chunk["end_line"],
+        "type" => chunk["type"],
+        "name" => chunk["name"],
+        "text" => first(chunk["text"], _PAYLOAD_TEXT_CHARS),  # Unicode-safe truncation
+        "text_hash" => _text_hash(chunk["text"]),
+        "project_path" => project_path,
+        "collection" => collection,
+        "indexed_at" => round(Int, time()),
+        "embedding_model" => embedding_model,
+        "kaimon_schema" => 1,  # schema version for future migrations
+    )
+    for key in ("signature", "parameters", "type_params", "parent_type", "is_mutable", "is_exported")
+        if haskey(chunk, key) && !isempty(chunk[key])
+            payload[key] = chunk[key]
+        end
+    end
+    return payload
+end
+
+"""
+    _carry_over_plan(old, prepared, embedding_model) -> (carried, stale)
+
+Which vectors of a changed file can be kept. `old` are the file's stored points (with payload and
+vector); `prepared` its new `(chunk, point_id)` pairs. A point ID covers the chunk's line span, so
+an edit that shifts lines gives unchanged chunks new IDs. `carried` pairs each such chunk with a
+stored vector computed by `embedding_model` from the same text, as `(chunk, point_id, vector)`.
+`stale` are the stored IDs that no prepared chunk has.
+"""
+function _carry_over_plan(old::AbstractVector, prepared::Vector{Tuple{Dict,String}},
+                          embedding_model::AbstractString)
+    vectors = Dict{String,Any}()
+    existing = Set{String}()
+    for p in old
+        push!(existing, string(p["id"]))
+        pl = get(p, "payload", nothing)
+        pl isa AbstractDict || continue
+        get(pl, "embedding_model", nothing) == embedding_model || continue
+        v = get(p, "vector", nothing)
+        h = _stored_text_hash(pl)
+        (v === nothing || h === nothing) || (vectors[h] = v)
+    end
+    carried = Tuple{Dict,String,Any}[]
+    for (chunk, pid) in prepared
+        pid in existing && continue
+        v = get(vectors, _text_hash(chunk["text"]), nothing)
+        v === nothing || push!(carried, (chunk, pid, v))
+    end
+    keep = Set(pid for (_, pid) in prepared)
+    stale = [p["id"] for p in old if !(string(p["id"]) in keep)]
+    return (carried = carried, stale = stale)
+end
+
+"""
+    _replace_file_points!(collection, file_path, prepared; embedding_model, project_path) -> Int
+
+Bring a changed file's stored points in line with its new chunks, without embedding: vectors of
+unchanged text move to the chunks' new IDs (see [`_carry_over_plan`](@ref)), then every point no
+chunk has is deleted. Only the chunks still without a point need embedding afterwards. Returns
+the number of vectors carried over. If the file's points can't be read, they are all deleted, so
+no stale vector outlives the change.
+"""
+function _replace_file_points!(collection::String, file_path::String,
+                               prepared::Vector{Tuple{Dict,String}};
+                               embedding_model::String, project_path::String)
+    old = QdrantClient.points_by_file(collection, file_path; with_vector = true)
+    if old === nothing
+        QdrantClient.delete_by_file(collection, file_path)
+        return 0
+    end
+    plan = _carry_over_plan(old, prepared, embedding_model)
+    for batch in Iterators.partition(plan.carried, 64)
+        QdrantClient.upsert_points(collection, Dict[
+            Dict("id" => pid, "vector" => v,
+                 "payload" => _chunk_payload(chunk; collection, project_path, embedding_model))
+            for (chunk, pid, v) in batch])
+    end
+    QdrantClient.delete_points(collection, plan.stale)
+    return length(plan.carried)
+end
+
 """Embed a file's prepared chunks and upsert them to Qdrant under their shared deterministic IDs,
 skipping the ones already stored with this model, so an interrupted index resumes where it stopped.
 Returns `(written, pending)`: the vectors written and the chunks still lacking one. `pending > 0`
@@ -147,25 +251,7 @@ function _embed_upsert!(
             end
         end
 
-        payload = Dict(
-            "file" => chunk["file"],
-            "start_line" => chunk["start_line"],
-            "end_line" => chunk["end_line"],
-            "type" => chunk["type"],
-            "name" => chunk["name"],
-            "text" => first(chunk["text"], 2000),  # Truncate for storage (Unicode-safe)
-            "project_path" => project_path,
-            "collection" => collection,
-            "indexed_at" => round(Int, time()),
-            "embedding_model" => embedding_model,
-            "kaimon_schema" => 1,  # schema version for future migrations
-        )
-        for key in ["signature", "parameters", "type_params", "parent_type", "is_mutable", "is_exported"]
-            if haskey(chunk, key) && !isempty(chunk[key])
-                payload[key] = chunk[key]
-            end
-        end
-
+        payload = _chunk_payload(chunk; collection, project_path, embedding_model)
         push!(points, Dict("id" => point_id, "vector" => embedding, "payload" => payload))
         n += 1
 
@@ -222,9 +308,14 @@ function _index_files_two_pass(
         try
             prepared = _prepare_file_chunks(f, collection, max_length)
             if reindex
-                # Changed content gets new deterministic IDs; clear the old chunks so
-                # stale vectors don't linger.
-                try; QdrantClient.delete_by_file(collection, f); catch; end
+                # Keep the vectors of unchanged text under the chunks' new IDs and drop the
+                # rest, so Pass 2 embeds only what changed and no stale vector lingers.
+                try
+                    _replace_file_points!(collection, f, prepared; embedding_model, project_path)
+                catch e
+                    with_index_logger(() -> @warn "Replacing a file's vectors failed; clearing them" file = basename(f) reason = sprint(showerror, e))
+                    try; QdrantClient.delete_by_file(collection, f); catch; end
+                end
             end
             isempty(prepared) || _write_fts!(f, collection, prepared)
         catch e
@@ -311,8 +402,8 @@ end
 """
     reindex_file(file_path::String, collection::String; project_path::String=pwd(), verbose::Bool=true, silent::Bool=false) -> Int
 
-Re-index a single file: delete old chunks, then index fresh.
-Returns number of chunks indexed.
+Re-index a single file: replace its stored points with its current chunks, keeping the vectors
+of unchanged text, then embed the rest. Returns number of chunks indexed.
 Set silent=true to suppress all output (logs to file only).
 """
 function reindex_file(
@@ -327,10 +418,15 @@ function reindex_file(
     !silent && verbose && println("  Re-indexing: $(basename(file_path))")
     with_index_logger(() -> @info "Re-indexing file" file = basename(file_path))
 
-    # Delete old chunks for this file
-    QdrantClient.delete_by_file(collection, file_path)
+    try
+        max_length = get_embedding_config(embedding_model).context_chars
+        prepared = _prepare_file_chunks(file_path, collection, max_length)
+        _replace_file_points!(collection, file_path, prepared; embedding_model, project_path)
+    catch e
+        with_index_logger(() -> @warn "Replacing a file's vectors failed; clearing them" file = basename(file_path) reason = sprint(showerror, e))
+        QdrantClient.delete_by_file(collection, file_path)
+    end
 
-    # Index fresh
     return index_file(file_path, collection; project_path=project_path, verbose=verbose, silent=silent, embedding_model=embedding_model)
 end
 

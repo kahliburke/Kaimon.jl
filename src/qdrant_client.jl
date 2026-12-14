@@ -449,6 +449,36 @@ function delete_by_file(collection::String, file_path::String)
 end
 
 """
+    points_by_file(collection, file_path; with_vector=false, batch=64) -> Union{Vector{Any},Nothing}
+
+Every point of `file_path` with its payload (and vector when `with_vector`), paging through the
+scroll API. `nothing` when the request fails, so a caller can tell an empty file from an
+unreadable one.
+"""
+function points_by_file(collection::String, file_path::String; with_vector::Bool = false, batch::Int = 64)
+    filter = Dict("must" => [Dict("key" => "file", "match" => Dict("value" => file_path))])
+    points = Any[]
+    offset = nothing
+    try
+        while true
+            body = Dict{String,Any}("filter" => filter, "limit" => batch,
+                                    "with_payload" => true, "with_vector" => with_vector)
+            offset === nothing || (body["offset"] = offset)
+            data = JSON.parse(String(_post("/collections/$(collection)/points/scroll", body).body))
+            res = get(data, "result", nothing)
+            res isa AbstractDict || return nothing
+            append!(points, get(res, "points", []))
+            offset = get(res, "next_page_offset", nothing)
+            offset === nothing && break
+        end
+    catch e
+        @debug "Points-by-file lookup failed" collection = collection file = file_path exception = e
+        return nothing
+    end
+    return points
+end
+
+"""
     count_by_file(collection::String, file_path::String) -> Int
 
 Count points from a specific file.

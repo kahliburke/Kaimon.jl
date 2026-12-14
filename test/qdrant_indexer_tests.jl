@@ -83,6 +83,47 @@ using Kaimon
         @test length(Kaimon._needs_embedding(prepared, Dict{String,Any}(), "m")) == 4
     end
 
+    @testset "a changed file keeps the vectors of unchanged text" begin
+        model = "qwen3-embedding:0.6b"
+        stored(id, text; m = model, hash = true) = Dict(
+            "id" => id, "vector" => [Float64(length(text))],
+            "payload" => Dict{String,Any}(
+                "text" => first(text, Kaimon._PAYLOAD_TEXT_CHARS), "embedding_model" => m,
+                (hash ? ("text_hash" => Kaimon._text_hash(text),) : ())...))
+        long = repeat("x", Kaimon._PAYLOAD_TEXT_CHARS + 10)
+        old = [
+            stored("same", "f() = 1"),                   # unchanged ID: stays as it is
+            stored("moved", "g() = 2"),                  # same text, lines shifted
+            stored("legacy", "h() = 3"; hash = false),   # written before text_hash
+            stored("legacy_long", long; hash = false),   # truncated payload: text unknown
+            stored("other_model", "k() = 4"; m = "embeddinggemma:latest"),
+            stored("gone", "removed() = 5"),
+        ]
+        prepared = Tuple{Dict,String}[
+            (Dict("text" => "f() = 1"), "same"),
+            (Dict("text" => "g() = 2"), "moved_new"),
+            (Dict("text" => "h() = 3"), "legacy_new"),
+            (Dict("text" => long), "long_new"),
+            (Dict("text" => "k() = 4"), "other_new"),
+            (Dict("text" => "new() = 6"), "brand_new"),
+        ]
+        plan = Kaimon._carry_over_plan(old, prepared, model)
+        @test [pid for (_, pid, _) in plan.carried] == ["moved_new", "legacy_new"]
+        @test [v for (_, _, v) in plan.carried] == [[7.0], [7.0]]
+        @test sort(plan.stale) == ["gone", "legacy", "legacy_long", "moved", "other_model"]
+
+        # Nothing stored yet: nothing to carry, nothing to delete.
+        empty_plan = Kaimon._carry_over_plan(Any[], prepared, model)
+        @test isempty(empty_plan.carried) && isempty(empty_plan.stale)
+
+        # The payload records the hash of the full text, not of the truncated copy.
+        pl = Kaimon._chunk_payload(Dict("file" => "a.jl", "start_line" => 1, "end_line" => 1,
+                "type" => "function", "name" => "x", "text" => long);
+            collection = "c", project_path = "/p", embedding_model = model)
+        @test pl["text_hash"] == Kaimon._text_hash(long)
+        @test Kaimon._stored_text_hash(pl) == Kaimon._text_hash(long)
+    end
+
     @testset "extract_definitions - one-line docstrings stay with their own definition" begin
         code = "\"\"\"First.\"\"\"\nfunction a()\n    1\nend\n\n\"\"\"Second.\"\"\"\nfunction b()\n    2\nend\n\n\"\"\"\nThird.\n\"\"\"\nc() = 3\n"
         chunks = Kaimon.extract_definitions(code, "test.jl")
