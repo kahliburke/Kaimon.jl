@@ -2,6 +2,19 @@
 
 Release notes for Kaimon and KaimonGate (`lib/KaimonGate`), newest first. Each entry is also published on the GitHub release for its tag.
 
+## Kaimon 2.20.0 (unreleased)
+
+[Diff since v2.19.0](https://github.com/kahliburke/Kaimon.jl/compare/v2.19.0...v2.20.0)
+
+**New:**
+- The Search tab and `qdrant_indexing` list each running sync with its phase, file progress and elapsed time.
+- A project is checked against its index before it waits for an indexing slot, so only projects with changed files are queued.
+- Deleting a collection sets `auto_index` to false for that project in `search.json`, so startup, session connects and file changes no longer index it again. Indexing it on request turns `auto_index` back on.
+
+**Fixes:**
+- `run_tests` shows why a run stopped outside any testset: the test process's stderr is now captured, and the summary leads with the error plus the first error block before it, which is where a failed precompile reports the exception and its location (#121).
+- Splitting an oversized chunk drops pieces that are only whitespace, and each half covers exactly its own lines.
+
 ## Kaimon 2.19.0 (2026-12-10)
 
 [Diff since v2.18.0](https://github.com/kahliburke/Kaimon.jl/compare/v2.18.0...v2.19.0)
