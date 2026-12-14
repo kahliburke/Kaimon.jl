@@ -491,8 +491,10 @@ function _view_collection_picker(m::KaimonModel, area::Rect, buf::Buffer)
     list_h = inner.height - 1
     list_h < 1 && return
 
-    # Scroll offset to keep selection visible
-    offset = max(0, sel - list_h)
+    # Scroll only when the selection leaves the visible rows, and never past the last row.
+    offset = clamp(min(m.search_collection_picker_offset, max(0, n - list_h)),
+                   max(0, sel - list_h), sel - 1)
+    m.search_collection_picker_offset = offset
     for vi in 1:list_h
         idx = offset + vi
         idx > n && break

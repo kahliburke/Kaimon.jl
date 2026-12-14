@@ -373,6 +373,7 @@ const TAB_ADVANCED   = 10
     search_results::Vector{Dict} = Dict[]
     search_results_pane::Union{ScrollPane,Nothing} = nothing
     search_collection_picker_open::Bool = false  # popup collection selector
+    search_collection_picker_offset::Int = 0     # first row shown in the picker (0-based)
     search_collection_delete_confirm::Bool = false  # confirm delete in picker
     search_chunk_type::String = "all"       # "all" / "definitions" / "windows"
     search_result_count::Int = 10
