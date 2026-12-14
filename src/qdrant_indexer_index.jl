@@ -346,6 +346,7 @@ function _index_files_two_pass(
                 total += length(prepared)
             end
         catch e
+            e isa IndexCancelled && rethrow()
             INDEX_FAILED_FILES[][f] = get(INDEX_FAILED_FILES[], f, 0) + 1
             !silent && verbose && println("  ❌ Error indexing $(basename(f)): $e")
             with_index_logger(() -> @error "Error indexing file" file = f reason = sprint(showerror, e))
@@ -390,6 +391,7 @@ function index_file(
         end
         return length(prepared)
     catch e
+        e isa IndexCancelled && rethrow()
         INDEX_FAILED_FILES[][file_path] = get(INDEX_FAILED_FILES[], file_path, 0) + 1
         fail_count = INDEX_FAILED_FILES[][file_path]
         msg = "Error indexing $(basename(file_path))"

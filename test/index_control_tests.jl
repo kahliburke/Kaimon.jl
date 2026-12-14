@@ -57,6 +57,38 @@ using Kaimon
         @test Kaimon.indexing_status().waiting == 0
     end
 
+    @testset "a cancelled sync stops at its next checkpoint, paused or not" begin
+        Kaimon._INDEX_SLOTS[] = Base.Semaphore(3)
+        steps = Threads.Atomic{Int}(0)
+        sync(name) = @async try
+            Kaimon.with_index_slot(; name) do
+                while true
+                    Kaimon.wait_while_paused()
+                    Threads.atomic_add!(steps, 1)
+                    sleep(0.01)
+                end
+            end
+        catch e
+            e
+        end
+        doomed, other = sync("doomed"), sync("other")
+        yield(); sleep(0.05)
+        @test Kaimon.cancel_index_jobs!("doomed"; wait = 5) == 1
+        @test istaskdone(doomed)
+        @test fetch(doomed) isa Kaimon.IndexCancelled
+        @test !istaskdone(other)
+        @test [j.name for j in Kaimon.indexing_status().jobs] == ["other"]
+
+        # A paused sync is released by the cancel rather than held until a resume.
+        Kaimon.pause_indexing!()
+        yield(); sleep(0.05)
+        @test Kaimon.cancel_index_jobs!("other"; wait = 5) == 1
+        @test fetch(other) isa Kaimon.IndexCancelled
+        Kaimon.resume_indexing!()
+        @test Kaimon.cancel_index_jobs!("nothing running") == 0
+        @test isempty(Kaimon._CANCELLED_INDEX_JOBS)
+    end
+
     @testset "running syncs are listed with their phase and progress" begin
         Kaimon._INDEX_SLOTS[] = Base.Semaphore(2)
         gate = Channel{Nothing}(Inf)

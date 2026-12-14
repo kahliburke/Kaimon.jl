@@ -40,16 +40,28 @@ function resume_indexing!()
     return nothing
 end
 
-"""Block the calling task while indexing is paused."""
+"""
+Block the calling task while indexing is paused, then throw [`IndexCancelled`](@ref) if the
+calling sync has been cancelled (which also ends the wait). Syncs call this between files and
+chunks.
+"""
 function wait_while_paused()
-    _INDEX_PAUSED[] || return nothing
-    lock(_INDEX_PAUSE_COND) do
-        while _INDEX_PAUSED[]
-            wait(_INDEX_PAUSE_COND)
+    if _INDEX_PAUSED[]
+        lock(_INDEX_PAUSE_COND) do
+            while _INDEX_PAUSED[] && !_index_job_cancelled()
+                wait(_INDEX_PAUSE_COND)
+            end
         end
     end
+    _index_job_cancelled() && throw(IndexCancelled(_current_index_job().name))
     return nothing
 end
+
+"Thrown inside a sync cancelled with [`cancel_index_jobs!`](@ref)."
+struct IndexCancelled <: Exception
+    name::String
+end
+Base.showerror(io::IO, e::IndexCancelled) = print(io, "indexing of ", e.name, " was cancelled")
 
 """The number of projects that may index at once (`KAIMON_INDEX_CONCURRENCY`, at least 1)."""
 index_concurrency() = max(1, _INDEX_CONCURRENCY[])
@@ -117,10 +129,47 @@ function with_index_slot(f; name::AbstractString = "")
     try
         return task_local_storage(f, :kaimon_index_job, job)
     finally
-        lock(() -> filter!(j -> j !== job, _INDEX_JOBS), _INDEX_JOBS_LOCK)
+        lock(_INDEX_JOBS_LOCK) do
+            filter!(j -> j !== job, _INDEX_JOBS)
+            delete!(_CANCELLED_INDEX_JOBS, job)
+        end
         Threads.atomic_sub!(_INDEX_ACTIVE, 1)
         acquired && Base.release(slots)
     end
+end
+
+const _CANCELLED_INDEX_JOBS = Base.IdSet{IndexJob}()
+
+_current_index_job() = get(task_local_storage(), :kaimon_index_job, nothing)
+
+"Whether the sync running on this task has been cancelled."
+function _index_job_cancelled()
+    job = _current_index_job()
+    job === nothing && return false
+    return lock(() -> job in _CANCELLED_INDEX_JOBS, _INDEX_JOBS_LOCK)
+end
+
+"""
+    cancel_index_jobs!(name; wait=0) -> Int
+
+Cancel the running syncs shown as `name`: each stops at its next file or chunk, paused or not,
+with [`IndexCancelled`](@ref). With `wait > 0`, return once they have stopped or after `wait`
+seconds. Returns how many were running. A sync still waiting for a slot is not affected.
+"""
+function cancel_index_jobs!(name::AbstractString; wait::Real = 0)
+    running(j) = j.name == name
+    n = lock(_INDEX_JOBS_LOCK) do
+        jobs = filter(running, _INDEX_JOBS)
+        foreach(j -> push!(_CANCELLED_INDEX_JOBS, j), jobs)
+        length(jobs)
+    end
+    n == 0 && return 0
+    lock(() -> notify(_INDEX_PAUSE_COND), _INDEX_PAUSE_COND)
+    deadline = time() + wait
+    while time() < deadline && lock(() -> any(running, _INDEX_JOBS), _INDEX_JOBS_LOCK)
+        sleep(0.1)
+    end
+    return n
 end
 
 """

@@ -149,7 +149,11 @@ function _queue_project_index!(project_path::String; create::Bool)
             name = String(get_project_collection_name(project_path))
             with_index_slot(() -> _auto_index_now(project_path; create); name)
         catch e
-            _push_log!(:warn, "Auto-index of $(basename(project_path)) failed: $(sprint(showerror, e))")
+            if e isa IndexCancelled
+                _push_log!(:info, "Stopped indexing $(e.name): its collection was deleted")
+            else
+                _push_log!(:warn, "Auto-index of $(basename(project_path)) failed: $(sprint(showerror, e))")
+            end
         finally
             lock(_REINDEX_LOCK) do
                 delete!(_REINDEX_IN_PROGRESS, project_path)
@@ -162,6 +166,8 @@ end
 function _auto_index_now(project_path::String; create::Bool = true)
     col_name = String(get_project_collection_name(project_path))
     col_name == "default" && return
+    # Checked again here: the collection may have been deleted while this waited for a slot.
+    auto_index_enabled(project_path) || return
 
     # A sync with the embedder down would delete every stale file's vectors in Pass 1, then
     # retry each chunk without ever succeeding.

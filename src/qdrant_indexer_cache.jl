@@ -125,21 +125,13 @@ Remove everything indexed for `collection`: the Qdrant collection, its lexical r
 recorded embedding model and the per-file index state of each project that uses it. Each of
 those projects keeps its search.json entry with `auto_index = false`, so startup, session
 connects and file changes leave it unindexed; indexing it on request turns `auto_index` back
-on (`register_project!`). Returns whether Qdrant deleted the collection.
+on (`register_project!`). A sync of the collection already running is cancelled, and the
+collection is removed once it has stopped, so nothing is written back afterwards. Returns
+whether Qdrant deleted the collection.
 """
 function delete_project_index!(collection::AbstractString; project_path::AbstractString = "")
     col = String(collection)
-    ok = try
-        QdrantClient.delete_collection(col)
-    catch
-        false
-    end
-    try
-        FtsIndex.clear_collection!(col)
-    catch e
-        @warn "Could not clear the lexical index" collection = col exception = e
-    end
-
+    # Indexing is turned off first, so a sync waiting for a slot skips the project.
     config = load_search_config()
     models = get(config, "collection_models", nothing)
     models isa AbstractDict && delete!(models, col)
@@ -154,6 +146,18 @@ function delete_project_index!(collection::AbstractString; project_path::Abstrac
         entry["auto_index"] = false
     end
     save_search_config(config)
+
+    cancel_index_jobs!(col; wait = 60)
+    ok = try
+        QdrantClient.delete_collection(col)
+    catch
+        false
+    end
+    try
+        FtsIndex.clear_collection!(col)
+    catch e
+        @warn "Could not clear the lexical index" collection = col exception = e
+    end
 
     cache = _load_index_cache()
     cached = filter(p -> haskey(cache["projects"], p), paths)
