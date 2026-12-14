@@ -487,4 +487,59 @@ using Kaimon:
 
         delete!(_PARSER_STATES, 122)
     end
+
+    @testset "a precompile failure shows the worker's error, not only the runner's" begin
+        run = TestRun(; id = 126, project_path = "/tmp/p")
+        lines = [
+            "TEST_RUNNER: START project=p",
+            "TEST_RUNNER: ENV julia=1.13.4 manifest=extras-reused",
+            "ERROR: LoadError: UndefVarError: `missing_fn` not defined in `P`",
+            "Stacktrace:",
+            "  [1] top-level scope",
+            "    @ /tmp/p/src/helpers.jl:2",
+            "  1 dependency had output during precompilation:",
+            "TEST_RUNNER: ERROR LoadError: The following 1 package failed to precompile:",
+            "TEST_RUNNER: ERROR P ",
+            "TEST_RUNNER: ERROR Failed to precompile P to \"/x\" (ProcessExited(1)).",
+            "Stacktrace:",
+            " [1] include(fname::String)",
+            "TEST_RUNNER: DONE status=failed",
+        ]
+        foreach(l -> parse_test_line!(run, l), lines)
+
+        summary = format_test_summary(run)
+        @test occursin("stopped on an error outside any testset", summary)
+        @test occursin("Failed to precompile P", summary)
+        @test occursin("UndefVarError: `missing_fn`", summary)
+        @test occursin("/tmp/p/src/helpers.jl:2", summary)
+        # The runner's own backtrace stays in the raw output only.
+        @test !occursin("include(fname::String)", summary)
+        @test !occursin("Output (last", summary)
+
+        delete!(_PARSER_STATES, 126)
+    end
+
+    @testset "an error after some testsets ran is still reported" begin
+        run = TestRun(; id = 127, project_path = "/tmp/p")
+        lines = [
+            "TEST_RUNNER: START project=p",
+            "TEST_RUNNER: TESTSET_START name=first",
+            "ERROR: printed by a passing test on purpose",
+            "TEST_RUNNER: TESTSET_DONE pass=3 fail=0 error=0 total=3 depth=0 name=first",
+            "TEST_RUNNER: ERROR LoadError: SystemError: opening file \"/tmp/p/test/second.jl\": No such file or directory",
+            "TEST_RUNNER: ERROR in expression starting at /tmp/p/test/runtests.jl:5",
+            "TEST_RUNNER: DONE status=failed",
+        ]
+        foreach(l -> parse_test_line!(run, l), lines)
+
+        summary = format_test_summary(run)
+        @test occursin("Passing testsets", summary)
+        @test occursin("second.jl\": No such file", summary)
+        @test occursin("runtests.jl:5", summary)
+        # Output from before the last testset event belongs to the tests, not to the error.
+        @test !occursin("printed by a passing test", summary)
+        @test !occursin("First error in the output", summary)
+
+        delete!(_PARSER_STATES, 127)
+    end
 end

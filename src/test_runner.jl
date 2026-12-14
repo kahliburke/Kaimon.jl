@@ -266,25 +266,30 @@ function spawn_test_run(
     # with SIGTTIN/SIGTTOU: the whole group STOPS. The run then sits at 0% CPU forever, at the
     # same test every time, with no output and nothing to say why. A test subprocess has no
     # business on the user's terminal in any case.
+    #
+    # stdout and stderr share one pipe. A precompile worker's error, the runner's backtrace,
+    # and anything logged through `@error`/`@warn` arrive on stderr, and they are often the
+    # only account of why a run failed.
     cmd = pipeline(
         setenv(
             `$julia_exe --startup-file=no $sysimage_flag $cov_flag $profile_flags $script_path $project_path $pattern $verbose $(profile.args)`,
             env,
         );
         stdin = devnull,
-        stderr = stdout,
     )
 
     try
-        process = open(cmd, "r")
+        out = Pipe()
+        process = Base.run(pipeline(cmd; stdout = out, stderr = out); wait = false)
+        close(out.in)
         run.process = process
         run.pid = getpid(process)
 
-        # Background task to read stdout line-by-line
+        # Background task to read the merged output line-by-line
         Threads.@spawn begin
             try
-                while !eof(process)
-                    line = readline(process; keep = false)
+                while !eof(out)
+                    line = readline(out; keep = false)
                     isempty(line) && continue
 
                     parse_test_line!(run, line)

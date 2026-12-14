@@ -632,6 +632,41 @@ function _parse_kv(line::AbstractString)::Dict{String,String}
 end
 
 """
+    _runner_error_report(raw_output) -> (message, first_error)
+
+When `runtests.jl` threw outside any testset, the runner reports the exception as
+`TEST_RUNNER: ERROR` lines; `message` is that text. `first_error` is the first block the
+output began with `ERROR:` after the last testset event and before that report, which is
+where a failed precompile worker prints the actual error and its location. Both are empty
+when the suite did not stop on such an error.
+"""
+function _runner_error_report(raw_output::Vector{String}; max_block::Int = 25)
+    marker = "TEST_RUNNER: ERROR"
+    message = String[]
+    first_marker = 0
+    for (i, line) in enumerate(raw_output)
+        startswith(line, marker) || continue
+        first_marker == 0 && (first_marker = i)
+        push!(message, lstrip(line[ncodeunits(marker)+1:end]))
+    end
+    first_marker == 0 && return (message, String[])
+
+    last_testset = something(
+        findlast(l -> startswith(l, "TEST_RUNNER: TESTSET_"), view(raw_output, 1:first_marker)),
+        0,
+    )
+    window = view(raw_output, last_testset+1:first_marker-1)
+    start = findfirst(l -> startswith(_strip_ansi(l), "ERROR:"), window)
+    start === nothing && return (message, String[])
+    block = [_strip_ansi(l) for l in window[start:end] if !startswith(l, "TEST_RUNNER:")]
+    if length(block) > max_block
+        n = length(block) - max_block
+        block = push!(block[1:max_block], "… ($n more lines)")
+    end
+    return (message, block)
+end
+
+"""
     format_test_summary(run::TestRun) -> String
 
 Format a completed TestRun into a focused summary for the agent.
@@ -698,6 +733,23 @@ function format_test_summary(run::TestRun)::String
         println(buf, "Test environment could not be resolved — the suite did not run:")
         println(buf, "-"^60)
         println(buf, run.env_error)
+    end
+
+    # The suite stopped on an exception outside any testset: a package that failed to load
+    # or precompile, or a throw at the top level of runtests.jl. Shown whether or not some
+    # testsets ran first, since the counts alone cannot explain it.
+    err_message, err_block = _runner_error_report(run.raw_output)
+    if !isempty(err_message)
+        println(buf)
+        println(buf, "The suite stopped on an error outside any testset:")
+        println(buf, "-"^60)
+        foreach(l -> println(buf, l), err_message)
+        if !isempty(err_block)
+            println(buf)
+            println(buf, "First error in the output:")
+            println(buf, "-"^60)
+            foreach(l -> println(buf, l), err_block)
+        end
     end
 
     # Testset breakdown — show all failing testsets, summarise passing ones.
@@ -795,7 +847,8 @@ function format_test_summary(run::TestRun)::String
     # If parsing yielded no structured results and no failures, fall back to
     # showing the tail of raw output so the agent always has something useful.
     # Filter to lines likely to be meaningful (errors, TEST_RUNNER: markers, non-blank).
-    if isempty(run.results) && isempty(run.failures) && !isempty(run.raw_output)
+    if isempty(run.results) && isempty(run.failures) && isempty(err_message) &&
+       !isempty(run.raw_output)
         meaningful = filter(run.raw_output) do line
             stripped = strip(line)
             !isempty(stripped) &&

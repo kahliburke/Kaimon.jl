@@ -277,8 +277,15 @@ catch e
         _is_test_failure = e.error isa Test.TestSetException
     end
     if !_is_test_failure
-        println(_RUNNER_OUT, "TEST_RUNNER: ERROR $(first(sprint(showerror, e), 500))")
-        println(stderr, sprint(showerror, e, catch_backtrace()))
+        # One marker per line and untruncated, so the parent gets the whole message (a
+        # precompile failure names every package that failed). The backtrace goes to stderr,
+        # which shares the parent's pipe: kept in the raw output, not in the summary.
+        for l in split(rstrip(sprint(showerror, e)), '\n')
+            println(_RUNNER_OUT, "TEST_RUNNER: ERROR ", l)
+        end
+        flush(_RUNNER_OUT)
+        Base.show_backtrace(stderr, catch_backtrace())
+        println(stderr)
     end
     println(_RUNNER_OUT, "TEST_RUNNER: DONE status=failed")
 end
