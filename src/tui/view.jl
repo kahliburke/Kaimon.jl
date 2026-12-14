@@ -5,6 +5,28 @@
 
 
 
+"""
+    _keep_table_view!(dt, old) -> dt
+
+Carry a table's view state (scroll position, column widths and horizontal scroll, an
+in-progress column drag, the last render's layout) from `old` into its rebuilt
+replacement `dt`. A table built fresh scrolls only as far as needed to show its selected
+row, which would pin the selection to the bottom edge while moving back up.
+"""
+function _keep_table_view!(dt::DataTable, old::Union{DataTable,Nothing})
+    old === nothing && return dt
+    dt.last_content_area = old.last_content_area
+    dt.last_col_positions = old.last_col_positions
+    dt.last_widths = old.last_widths
+    dt.offset = old.offset
+    dt.col_offset = old.col_offset
+    dt.col_widths = old.col_widths
+    dt.col_drag = old.col_drag
+    dt.col_drag_start_x = old.col_drag_start_x
+    dt.col_drag_start_w = old.col_drag_start_w
+    return dt
+end
+
 """Write a sequence of (text, style) pairs at (x, y), advancing x after each."""
 function _write_spans!(buf::Buffer, x::Int, y::Int, parts)
     cx = x

@@ -237,7 +237,7 @@ function _sync_search_manage_table!(m::KaimonModel)
         tick = m.tick,
     )
 
-    m.search_manage_table = dt
+    m.search_manage_table = _keep_table_view!(dt, m.search_manage_table)
     m._search_manage_table_synced = n
     m._search_manage_table_sel = sel
 end

@@ -970,3 +970,25 @@ end
     @test length(m.log_pane.content) == 500
     @test m.log_pane.content[1][end].content == msg(22)
 end
+
+@testset "a rebuilt table keeps its scroll position" begin
+    rows(n) = [DataColumn("x", Any[string(i) for i in 1:n])]
+    area = Rect(1, 1, 20, 8)
+    buf = Buffer(area)
+    dt = DataTable(rows(30); selected = 30)
+    render(dt, area, buf)
+    bottom = dt.offset
+    @test bottom > 0
+
+    # Moving up rebuilds the table: the view stays and the selection moves up within it.
+    up = Kaimon._keep_table_view!(DataTable(rows(30); selected = 25), dt)
+    render(up, area, buf)
+    @test up.offset == bottom
+
+    # A table built fresh scrolls only far enough to show the selection, at the bottom edge.
+    fresh = DataTable(rows(30); selected = 25)
+    render(fresh, area, buf)
+    @test fresh.offset < bottom
+
+    @test Kaimon._keep_table_view!(fresh, nothing) === fresh
+end

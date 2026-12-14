@@ -352,17 +352,7 @@ function _sync_sessions_table!(m::KaimonModel, connections::Vector{REPLConnectio
     )
     m._sessions_table_hash = dt_hash
 
-    # Preserve mouse/drag state across rebuilds
-    if old_dt !== nothing
-        dt.last_content_area = old_dt.last_content_area
-        dt.last_col_positions = old_dt.last_col_positions
-        dt.last_widths = old_dt.last_widths
-        dt.offset = old_dt.offset
-        dt.col_widths = old_dt.col_widths
-        dt.col_drag = old_dt.col_drag
-        dt.col_drag_start_x = old_dt.col_drag_start_x
-        dt.col_drag_start_w = old_dt.col_drag_start_w
-    end
+    _keep_table_view!(dt, old_dt)
     m.sessions_table = dt
 end
 
@@ -409,16 +399,7 @@ function _sync_clients_table!(m::KaimonModel, mcp_clients)
     )
     m._clients_table_hash = dt_hash
 
-    if old_dt !== nothing
-        dt.last_content_area = old_dt.last_content_area
-        dt.last_col_positions = old_dt.last_col_positions
-        dt.last_widths = old_dt.last_widths
-        dt.offset = old_dt.offset
-        dt.col_widths = old_dt.col_widths
-        dt.col_drag = old_dt.col_drag
-        dt.col_drag_start_x = old_dt.col_drag_start_x
-        dt.col_drag_start_w = old_dt.col_drag_start_w
-    end
+    _keep_table_view!(dt, old_dt)
     m.clients_table = dt
 end
 
