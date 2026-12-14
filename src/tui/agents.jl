@@ -112,7 +112,11 @@ function _view_agents_list(m::KaimonModel, area::Rect, buf::Buffer, ags)
         push!(items, ListItem(string(get(a, "id", "?")), tstyle(:text);
             prefix = "$icon ", prefix_style = istyle))
     end
-    lst = SelectableList(items; selected = m.agentmon_selected, tick = m.tick)
+    # Rebuilt each frame: start from the previous frame's scroll position, or a fresh list would
+    # scroll only far enough to show the selection and pin it to the bottom edge.
+    prev = m.agentmon_list
+    lst = SelectableList(items; selected = m.agentmon_selected, tick = m.tick,
+                         offset = prev isa SelectableList ? prev.offset : 0)
     render(lst, body, buf)
     m.agentmon_selected = lst.selected   # widget clamps selection to a valid row
     m.agentmon_list = lst                # stored for mouse hit-testing in update.jl
